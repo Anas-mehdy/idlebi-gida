@@ -38,7 +38,48 @@ export async function POST(request: NextRequest) {
     const now = new Date().toISOString();
     const fingerprint = body.fingerprint ? hashToken(body.fingerprint) : null;
 
-    // 1. First: Check if this browser ALREADY has an active approved customer_device_session
+    // Fetch access link record by token_hash
+    const { data: linkData, error: linkError } = await supabaseAdmin
+      .from('customer_access_links')
+      .select('id, customer_id, status, customers(id, name, status, max_devices)')
+      .eq('token_hash', tokenHash)
+      .maybeSingle();
+
+    if (linkError) {
+      console.error('Database error in verify-link lookup:', linkError);
+      return NextResponse.json(
+        { success: false, error: 'حدث خطأ تقني في قاعدة البيانات أثناء البحث عن الرابط' },
+        { status: 500 }
+      );
+    }
+
+    // Link not found
+    if (!linkData) {
+      return NextResponse.json(
+        { success: false, error: 'رابط الدخول الخاص غير موجود، يرجى التأكد من الرمز الصحيح.' },
+        { status: 404 }
+      );
+    }
+
+    const customer = linkData.customers as any;
+
+    // Customer suspended
+    if (!customer || customer.status === 'suspended') {
+      return NextResponse.json(
+        { success: false, error: 'حساب هذا الزبون موقوف حالياً، يرجى التواصل مع الإدارة.' },
+        { status: 403 }
+      );
+    }
+
+    // If link is revoked or expired -> 410
+    if (linkData.status !== 'active') {
+      return NextResponse.json(
+        { success: false, error: 'رابط الدخول هذا ملغى أو منتهي الصلاحية، يرجى التواصل مع الإدارة للحصول على رابط جديد.' },
+        { status: 410 }
+      );
+    }
+
+    // Check if this browser ALREADY has an active approved customer_device_session
     if (tokenToCheck) {
       const sessionHash = hashToken(tokenToCheck);
       const { data: sessionData } = await supabaseAdmin
@@ -48,10 +89,11 @@ export async function POST(request: NextRequest) {
           expires_at,
           customer_id,
           device_id,
-          customer_devices!inner(id, status, device_name),
+          customer_devices!inner(id, status, customer_id),
           customers!inner(id, name, status)
         `)
         .eq('session_token_hash', sessionHash)
+        .eq('customer_id', linkData.customer_id)
         .maybeSingle();
 
       if (sessionData) {
@@ -66,7 +108,7 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        if (device?.status === 'approved' && expiresAt > Date.now()) {
+        if (device?.customer_id === linkData.customer_id && device?.status === 'approved' && expiresAt > Date.now()) {
           console.log('[VerifyLink] Active approved session found for customer:', customer.id);
           
           // Update device activity
@@ -107,51 +149,19 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 2. Fetch access link record by token_hash
-    const { data: linkData, error: linkError } = await supabaseAdmin
-      .from('customer_access_links')
-      .select('id, customer_id, status, customers(id, name, status, max_devices)')
-      .eq('token_hash', tokenHash)
-      .maybeSingle();
-
-    if (linkError) {
-      console.error('Database error in verify-link lookup:', linkError);
-      return NextResponse.json(
-        { success: false, error: 'حدث خطأ تقني في قاعدة البيانات أثناء البحث عن الرابط' },
-        { status: 500 }
-      );
-    }
-
-    // Link not found
-    if (!linkData) {
-      return NextResponse.json(
-        { success: false, error: 'رابط الدخول الخاص غير موجود، يرجى التأكد من الرمز الصحيح.' },
-        { status: 404 }
-      );
-    }
-
-    const customer = linkData.customers as any;
-
-    // Customer suspended
-    if (!customer || customer.status === 'suspended') {
-      return NextResponse.json(
-        { success: false, error: 'حساب هذا الزبون موقوف حالياً، يرجى التواصل مع الإدارة.' },
-        { status: 403 }
-      );
-    }
-
     // Helper function to issue an approved session to the client
     const issueApprovedSession = async (deviceId: string) => {
       const newSessionToken = generateRandomToken(32);
       const newSessionHash = hashToken(newSessionToken);
       const expiresAt = new Date(Date.now() + DURATION_180_DAYS_MS).toISOString();
 
-      await supabaseAdmin.from('customer_sessions').insert({
+      const { error: sessionError } = await supabaseAdmin.from('customer_sessions').insert({
         customer_id: customer.id,
         device_id: deviceId,
         session_token_hash: newSessionHash,
         expires_at: expiresAt
       });
+      if (sessionError) throw sessionError;
 
       await supabaseAdmin
         .from('customer_devices')
@@ -191,6 +201,13 @@ export async function POST(request: NextRequest) {
       return res;
     };
 
+    // A customer switch must not cause status polling to restore the previous account.
+    const pendingResponse = (payload: Record<string, unknown>) => {
+      const result = NextResponse.json(payload);
+      result.cookies.delete('customer_device_session');
+      return result;
+    };
+
     // 3. Check if visitor has an existing pending or previously recognized device record
     if (pendingToCheck) {
       const pendingHash = hashToken(pendingToCheck);
@@ -205,7 +222,7 @@ export async function POST(request: NextRequest) {
           console.log('[VerifyLink] Existing approved device recognized from pendingToken. Upgrading session.');
           return await issueApprovedSession(existingDevice.id);
         } else if (existingDevice.status === 'pending') {
-          return NextResponse.json({
+          return pendingResponse({
             success: true,
             status: 'pending',
             customerName: customer.name,
@@ -221,45 +238,6 @@ export async function POST(request: NextRequest) {
           });
         }
       }
-    }
-
-    // 4. Smart Device Matching: Check if customer ALREADY has an approved device matching this phone/browser
-    // (Resolves WhatsApp In-App Browser vs System Browser cookie disconnects and Safari ITP cookie purges)
-    const { data: approvedDevices } = await supabaseAdmin
-      .from('customer_devices')
-      .select('id, browser, operating_system, user_agent, fingerprint_hash, status, last_ip')
-      .eq('customer_id', customer.id)
-      .eq('status', 'approved')
-      .order('last_seen_at', { ascending: false });
-
-    if (approvedDevices && approvedDevices.length > 0) {
-      // Check 1: exact fingerprint match
-      const fpMatch = fingerprint 
-        ? approvedDevices.find(d => d.fingerprint_hash === fingerprint)
-        : null;
-
-      // Check 2: matching OS and Browser (e.g. "iOS - Safari" or "Android - Chrome")
-      const metaMatch = approvedDevices.find(d => {
-        const osMatch = d.operating_system && body.os && d.operating_system.toLowerCase() === body.os.toLowerCase();
-        const browserMatch = d.browser && body.browser && d.browser.toLowerCase() === body.browser.toLowerCase();
-        return osMatch && browserMatch;
-      });
-
-      const matchedDevice = fpMatch || metaMatch;
-
-      if (matchedDevice) {
-        console.log('[VerifyLink] Smart Device Match: Re-authenticating existing approved device without duplicate notification:', matchedDevice.id);
-        return await issueApprovedSession(matchedDevice.id);
-      }
-    }
-
-    // 5. If not recognized as an approved device, check link status:
-    // If link is revoked or expired -> 410
-    if (linkData.status === 'revoked' || linkData.status === 'expired') {
-      return NextResponse.json(
-        { success: false, error: 'رابط الدخول هذا ملغى أو منتهي الصلاحية، يرجى التواصل مع الإدارة للحصول على رابط جديد.' },
-        { status: 410 }
-      );
     }
 
     // Update last_used_at on the access link
@@ -306,7 +284,7 @@ export async function POST(request: NextRequest) {
 
     console.log('[VerifyLink] New device registered as pending:', newDeviceData.id);
 
-    const response = NextResponse.json({
+    const response = pendingResponse({
       success: true,
       status: 'pending',
       pendingToken: deviceToken,
@@ -318,7 +296,7 @@ export async function POST(request: NextRequest) {
       redirectTo: isOverLimit 
         ? `/access/status?reason=limit_reached&approved=${approvedCount || 0}&max=${maxDevices}`
         : '/access/status?reason=pending'
-    }, { status: 200 });
+    });
 
     response.cookies.set('customer_pending_session', deviceToken, {
       httpOnly: true,

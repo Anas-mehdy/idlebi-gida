@@ -50,6 +50,7 @@ export async function verifyCustomerSession(request: NextRequest): Promise<Custo
           device_id,
           customer_devices!inner (
             id,
+            customer_id,
             status,
             device_name
           ),
@@ -79,7 +80,7 @@ export async function verifyCustomerSession(request: NextRequest): Promise<Custo
         }
 
         // Check if device is approved and session not expired
-        if (device.status === 'approved' && expiresAt > Date.now()) {
+        if (device.customer_id === customer.id && device.status === 'approved' && expiresAt > Date.now()) {
           return {
             isAllowed: true,
             status: 'approved',
@@ -135,15 +136,10 @@ export async function verifyCustomerSession(request: NextRequest): Promise<Custo
           };
         }
 
+        // Only the status endpoint can exchange a pending token for a session.
         if (deviceData.status === 'approved') {
-          return {
-            isAllowed: true,
-            status: 'approved',
-            customerId: deviceData.customer_id,
-            customerName: customer?.name,
-            deviceId: deviceData.id,
-            showPrices: customer?.show_prices ?? true
-          };
+          return { isAllowed: false, status: 'pending', showPrices: false,
+            redirectUrl: '/access/status?reason=pending' };
         } else if (deviceData.status === 'pending') {
           return {
             isAllowed: false,

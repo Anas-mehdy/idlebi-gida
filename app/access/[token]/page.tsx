@@ -95,6 +95,7 @@ export default function AccessTokenPage({ params }: { params: Promise<{ token: s
           localStorage.setItem('customer_device_backup_token', data.sessionToken);
           localStorage.removeItem('customer_pending_backup_token');
         } else if (data.pendingToken) {
+          localStorage.removeItem('customer_device_backup_token');
           localStorage.setItem('customer_pending_backup_token', data.pendingToken);
         }
 

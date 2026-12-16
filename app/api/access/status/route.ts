@@ -17,13 +17,15 @@ export async function GET(request: NextRequest) {
       const sessionHash = hashToken(approvedToken);
       const { data: sessionData } = await supabaseAdmin
         .from('customer_sessions')
-        .select('id, expires_at, customer_devices!inner(id, status)')
+        .select('id, expires_at, customer_id, customers!inner(status), customer_devices!inner(id, status, customer_id)')
         .eq('session_token_hash', sessionHash)
         .maybeSingle();
 
       if (sessionData) {
         const device = sessionData.customer_devices as any;
-        if (device?.status === 'approved') {
+        if (device?.status === 'approved' && device.customer_id === sessionData.customer_id &&
+            (sessionData.customers as any)?.status !== 'suspended' &&
+            Date.parse(sessionData.expires_at) > Date.now()) {
           console.log('[DeviceStatus] Active approved session found for device_id:', device.id);
           const res = NextResponse.json({
             approved: true,

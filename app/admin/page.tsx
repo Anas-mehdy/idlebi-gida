@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { DeliveryStops, useDeliveryRoute } from './DeliveryStops';
+import { sequence, routeSummary } from '@/lib/deliveryRoute';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { ShoppingBag, Users, CheckSquare, ClipboardList, TrendingUp, DollarSign, Clock, AlertCircle, Trash2, Save, Copy, X, CalendarClock, Printer, Plus, Search, Download, ChevronDown, ChevronUp, Edit2, Gift, Tag, Receipt, UserCheck, CheckCircle2 } from 'lucide-react';
@@ -41,6 +43,7 @@ interface Order {
 }
 
 interface AggregatedItem {
+  routeKey: string;
   productName: string;
   totalQty: number;
   imageUrl?: string | null;
@@ -74,7 +77,7 @@ export default function AdminDashboard() {
 
   // Stats
   const [totalRevenueToday, setTotalRevenueToday] = useState(0);
-  const [aggregatedItems, setAggregatedItems] = useState<AggregatedItem[]>([]);
+  const [rawItems, setAggregatedItems] = useState<AggregatedItem[]>([]);
   const [editedPrices, setEditedPrices] = useState<{[itemId: string]: string}>({});
   const [activePreviewImage, setActivePreviewImage] = useState<string | null>(null);
 
@@ -195,6 +198,9 @@ export default function AdminDashboard() {
     }));
   };
 
+  const route = useDeliveryRoute();
+  const activeOrdersList = sequence(orders, route.ids);
+  const aggregatedItems = routeSummary(rawItems, activeOrdersList);
   const printedAggregatedItems = aggregatedItems
     .filter(item => !excludedAggregatedItems[item.productName])
     .map(item => ({
@@ -486,6 +492,7 @@ export default function AdminDashboard() {
     });
 
     const aggregatedList: AggregatedItem[] = Object.keys(productAggregation).map((key) => ({
+      routeKey: key,
       productName: productAggregation[key].productName,
       totalQty: productAggregation[key].qty,
       imageUrl: productAggregation[key].imageUrl,
@@ -1163,7 +1170,7 @@ export default function AdminDashboard() {
     alert('تم نسخ رابط الفاتورة المباشر إلى الحافظة بنجاح!');
   };
 
-  const activeOrdersList = orders.filter(o => o.status === 'pending');
+
   const postponedOrdersList = orders.filter(o => o.status === 'postponed');
 
   return (
@@ -1207,6 +1214,7 @@ export default function AdminDashboard() {
 
         {activeOrdersList.length > 0 ? (
           <div className="space-y-4">
+            <DeliveryStops route={route} stops={activeOrdersList} />
             {activeOrdersList.map((order) => (
               <div 
                 key={order.id}
