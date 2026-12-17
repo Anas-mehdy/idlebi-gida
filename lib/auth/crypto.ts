@@ -34,6 +34,7 @@ export function verifyPin(pin: string, storedHash: string | null, salt: string =
  * Generate a deterministic, cryptographically secure permanent access token for a customer.
  */
 export function generateCustomerPermanentToken(customerId: string): string {
-  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY || 'idelbi_customer_link_secret_v1';
+  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) throw new Error('Service key is missing');
   return crypto.createHmac('sha256', secret).update(`customer_access_${customerId}`).digest('hex').slice(0, 24);
 }

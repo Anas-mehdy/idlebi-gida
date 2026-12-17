@@ -34,10 +34,10 @@ function StatusContent() {
       }
 
       if (data && data.approved === true) {
-        if (data.sessionToken) {
-          localStorage.setItem('customer_device_backup_token', data.sessionToken);
+        try {
+          localStorage.removeItem('customer_device_backup_token');
           localStorage.removeItem('customer_pending_backup_token');
-        }
+        } catch { /* cookies only */ }
         setAutoApproved(true);
         setTimeout(() => {
           window.location.href = data.redirectTo || '/';

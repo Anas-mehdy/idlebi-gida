@@ -26,7 +26,8 @@ export async function GET(request: NextRequest) {
     // 3. Fetch products
     const { data: products, error: prodError } = await supabaseAdmin
       .from('products')
-      .select('*')
+      .select('id,name,category_id,image_url,price,sort_order,is_hidden,has_offer,offer_title,offer_type,offer_end_date,offer_max_quantity,offer_used_quantity,note')
+      .not('is_hidden', 'is', true)
       .order('name', { ascending: true });
 
     if (prodError) throw prodError;
@@ -47,6 +48,7 @@ export async function GET(request: NextRequest) {
       categories: categories || [],
       products: sanitizedProducts,
       showPrices: auth.showPrices,
+      customerId: auth.customerId,
       customerName: auth.customerName || null
     });
 
@@ -62,6 +64,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    response.headers.set('Cache-Control', 'private, no-store');
     return response;
   } catch (err: any) {
     console.error('Error in store products API:', err);

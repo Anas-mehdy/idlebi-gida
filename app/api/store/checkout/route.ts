@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import { isOfferActive } from '@/lib/offerHelpers';
 import { verifyCustomerSession } from '@/lib/auth/customerSession';
 
 const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -45,7 +46,8 @@ export async function POST(request: NextRequest) {
     if (validProductIds.length > 0) {
       const { data: prodList, error: prodErr } = await supabaseAdmin
         .from('products')
-        .select('id, price, offer_type, offer_used_quantity')
+        .select('id,name,image_url,price,is_hidden,has_offer,offer_type,offer_title,offer_end_date,offer_max_quantity,offer_used_quantity')
+        .not('is_hidden', 'is', true)
         .in('id', validProductIds);
 
       if (prodErr) {
@@ -62,42 +64,23 @@ export async function POST(request: NextRequest) {
     let calculatedTotalPrice = 0;
     const itemRecords: any[] = [];
 
+    if (cart.some(item => !productMap.has(item.id) || !Number.isSafeInteger(item.quantity) || item.quantity <= 0)
+        || productMap.size !== cart.length) {
+      return NextResponse.json({ error: 'راجع المنتجات والكميات في السلة' }, { status: 400 });
+    }
     for (const item of cart) {
-      const isCustomItem = item.isCustom || !item.id;
-      const isValidUuid = typeof item.id === 'string' && UUID_REGEX.test(item.id);
-
-      let actualProductId: string | null = null;
-      let actualPrice = item.price || 0;
-
-      if (isValidUuid) {
-        const prodData = productMap.get(item.id);
-        if (prodData) {
-          actualProductId = prodData.id;
-          actualPrice = prodData.price !== null && prodData.price !== undefined ? prodData.price : (item.price || 0);
-
-          // Update offer used quantity if applicable
-          if (prodData.offer_type === 'stock_limited') {
-            const currentUsed = prodData.offer_used_quantity || 0;
-            await supabaseAdmin
-              .from('products')
-              .update({ offer_used_quantity: currentUsed + item.quantity })
-              .eq('id', item.id);
-          }
-        } else {
-          // Product has a UUID format but does not exist in DB
-          return NextResponse.json(
-            { error: `المنتج "${item.name}" غير موجود في الكتالوج أو تم إزالته. يرجى تعديل السلة.` },
-            { status: 400 }
-          );
-        }
-      } else if (isCustomItem) {
-        actualProductId = null;
-      } else {
-        // Invalid ID format (e.g., demo mock id 'p1') not in database
-        return NextResponse.json(
-          { error: `عنصر السلة "${item.name}" غير صالح. يرجى إزالته وإعادته للسلة.` },
-          { status: 400 }
-        );
+      const product = productMap.get(item.id);
+      const actualProductId = product.id;
+      const actualPrice = Number(product.price ?? 0);
+      item.price = actualPrice;
+      item.name = product.name;
+      item.image_url = product.image_url;
+      item.applied_offer = isOfferActive(product) ? product.offer_title : null;
+      if (product.offer_type === 'stock_limited' && item.applied_offer) {
+        const { error } = await supabaseAdmin.from('products')
+          .update({ offer_used_quantity: (product.offer_used_quantity || 0) + item.quantity })
+          .eq('id', item.id);
+        if (error) throw error;
       }
 
       calculatedTotalPrice += actualPrice * item.quantity;
@@ -116,6 +99,7 @@ export async function POST(request: NextRequest) {
     const { data: orderData, error: orderError } = await supabaseAdmin
       .from('orders')
       .insert({
+        customer_id: auth.customerId,
         customer_name: nameToSave,
         total_price: calculatedTotalPrice,
         status: 'pending'

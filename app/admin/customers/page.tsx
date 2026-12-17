@@ -1,4 +1,5 @@
 'use client';
+import { adminFetch } from '@/lib/auth/adminFetch';
 
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
@@ -133,7 +134,7 @@ export default function AdminCustomers() {
 
     try {
       if (!usingMock) {
-        const res = await fetch('/api/admin/customers/price-visibility', {
+        const res = await adminFetch('/api/admin/customers/price-visibility', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ customerId: customer.id, showPrices: newStatus })
@@ -161,12 +162,14 @@ export default function AdminCustomers() {
     setModalMaxDevices(customer.max_devices ?? 2);
 
     try {
-      const res = await fetch(`/api/admin/customers/access-link?customerId=${customer.id}`);
+      const res = await adminFetch(`/api/admin/customers/access-link?customerId=${customer.id}`);
       const data = await res.json();
       if (res.ok) {
         setModalMaxDevices(data.maxDevices ?? 2);
         if (data.accessUrl) {
           setCustAccessUrl(data.accessUrl);
+        } else {
+          setActionMsg(data.hasLink ? 'الرابط القديم نشط ولا يمكن استرجاع نصه. إصدار رابط جديد يلغي السابق.' : 'لا يوجد رابط نشط. استخدم زر توليد الرابط أدناه.');
         }
       }
     } catch (err) {
@@ -180,7 +183,7 @@ export default function AdminCustomers() {
     setActionMsg('');
 
     try {
-      const res = await fetch('/api/admin/customers/access-link', {
+      const res = await adminFetch('/api/admin/customers/access-link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -207,7 +210,7 @@ export default function AdminCustomers() {
     setIsUpdating(true);
 
     try {
-      const res = await fetch('/api/admin/customers/access-link', {
+      const res = await adminFetch('/api/admin/customers/access-link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -576,8 +579,7 @@ export default function AdminCustomers() {
                 </div>
               ) : (
                 <div className="py-4 text-center text-slate-400 flex items-center justify-center gap-2 text-xs">
-                  <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
-                  <span>جاري استخراج رابط الدخول...</span>
+                  <span>{actionMsg ? 'يمكنك إصدار رابط جديد' : 'جاري التحقق من الرابط...'}</span>
                 </div>
               )}
 

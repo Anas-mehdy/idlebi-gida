@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = checkAdminAuth(request);
+    const auth = await checkAdminAuth(request);
     if (!auth.isAdmin) {
       return NextResponse.json({ error: auth.error }, { status: 401 });
     }
@@ -196,7 +196,7 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const auth = checkAdminAuth(request);
+    const auth = await checkAdminAuth(request);
     if (!auth.isAdmin) {
       return NextResponse.json({ error: auth.error }, { status: 401 });
     }

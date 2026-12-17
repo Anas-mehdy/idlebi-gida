@@ -4,15 +4,15 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCart } from '@/context/CartContext';
-import { supabase } from '@/lib/supabase';
+
 import { ChevronRight, MessageSquare, User, FileText, ShoppingCart, Trash2, ArrowRight, X, ShoppingBag } from 'lucide-react';
 
 export default function CheckoutPage() {
-  const { cart, totalPrice, totalQuantity, clearCart, removeFromCart, addToCart } = useCart();
+  const { syncCatalog, cart, totalPrice, totalQuantity, clearCart, removeFromCart, addToCart } = useCart();
   const router = useRouter();
   const [customerName, setCustomerName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [whatsappNumber, setWhatsappNumber] = useState('905000000000'); // Seed fallback
+  const [showPrices, setShowPrices] = useState<boolean | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [activePreviewImage, setActivePreviewImage] = useState<string | null>(null);
 
@@ -42,28 +42,19 @@ export default function CheckoutPage() {
     };
   }, [activePreviewImage]);
 
-  // Fetch active WhatsApp number from settings
   useEffect(() => {
-    async function fetchSettings() {
-      try {
-        const isUrlConfigured = process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder');
-        if (!isUrlConfigured) return;
-
-        const { data, error } = await supabase
-          .from('settings')
-          .select('value')
-          .eq('key', 'whatsapp_number')
-          .single();
-
-        if (data && data.value) {
-          setWhatsappNumber(data.value);
-        }
-      } catch (err) {
-        console.warn('Could not fetch WhatsApp number from database, using seed fallback.', err);
+    let active = true;
+    fetch('/api/store/products', { cache: 'no-store' }).then(async res => {
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (active) {
+        syncCatalog(data.customerId, data.products);
+        if (data.customerName) setCustomerName(data.customerName);
+        setShowPrices(data.showPrices === true);
       }
-    }
-    fetchSettings();
-  }, []);
+    }).catch(() => { if (active) router.replace('/'); });
+    return () => { active = false; };
+  }, [router, syncCatalog]);
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,6 +106,7 @@ export default function CheckoutPage() {
     }
   };
 
+  if (showPrices === null) return null;
   if (cart.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-6 bg-slate-50 min-h-screen font-sans text-center">
@@ -194,7 +186,7 @@ export default function CheckoutPage() {
                         {item.name}
                       </p>
                       <p className="text-xs text-slate-400 mt-0.5 text-right font-medium">
-                        {item.price !== null && item.price !== undefined && Number(item.price) > 0 ? (
+                        {showPrices && item.price !== null && item.price !== undefined && Number(item.price) > 0 ? (
                           `${item.quantity} × ${Number(item.price).toFixed(2)} TL`
                         ) : (
                           `الكمية: ${item.quantity}`
@@ -205,7 +197,7 @@ export default function CheckoutPage() {
 
                   {/* Left side: Price total & Actions */}
                   <div className="flex items-center gap-3 shrink-0">
-                    {item.price !== null && item.price !== undefined && Number(item.price) > 0 && (
+                    {showPrices && item.price !== null && item.price !== undefined && Number(item.price) > 0 && (
                       <span className="text-sm font-bold text-slate-800">
                         {`${(Number(item.price) * item.quantity).toFixed(2)} TL`}
                       </span>
@@ -227,7 +219,7 @@ export default function CheckoutPage() {
             <div className="pt-3.5 border-t border-dashed border-slate-200 flex items-center justify-between">
               <span className="text-sm font-bold text-slate-500">إجمالي الفاتورة:</span>
               <span className="text-lg font-black text-[#128C7E] flex flex-col items-end">
-                <span>{totalPrice.toFixed(2)} TL</span>
+                <span>{showPrices ? totalPrice.toFixed(2) + ' TL' : 'عند التأكيد'}</span>
               </span>
             </div>
           </div>

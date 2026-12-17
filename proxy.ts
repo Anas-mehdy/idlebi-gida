@@ -23,21 +23,17 @@ export default function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 3. Admin Routes & Admin APIs (/admin/* and /api/admin/*)
-  // Protected STRICTLY by existing admin_session cookie. ZERO dependency on customer devices!
-  if (pathname.startsWith('/admin') || pathname.startsWith('/api/admin')) {
-    const adminSession = request.cookies.get('admin_session');
-
-    if (!adminSession || adminSession.value !== 'authenticated') {
-      if (pathname.startsWith('/api/')) {
-        return NextResponse.json(
-          { success: false, error: 'Unauthorized admin access' },
-          { status: 401 }
-        );
-      }
-      const loginUrl = new URL('/admin/login', request.url);
-      return NextResponse.redirect(loginUrl);
-    }
+  // Only an optimistic navigation hint. Every API checks credentials independently.
+  if (pathname.startsWith('/api/admin/')) {
+    if (!request.headers.has('authorization')) return new NextResponse(null, { status: 401 });
+    return NextResponse.next();
+  }
+  if (pathname.startsWith('/admin')) {
+    if (!request.cookies.has('admin_session')) return NextResponse.redirect(new URL('/admin/login', request.url));
+    return NextResponse.next();
+  }
+  if (pathname.startsWith('/api/statement/') || pathname.startsWith('/api/store/invoice/') ||
+      pathname.startsWith('/statement/') || pathname.startsWith('/invoice/')) {
     return NextResponse.next();
   }
 
@@ -54,7 +50,7 @@ export default function proxy(request: NextRequest) {
 
   // 5. Store Routes & Store APIs (/ , /checkout, /invoice/*, /api/store/*)
   // Check if Customer Device Protection is enabled via Server-only Feature Flag
-  const isProtectionEnabled = process.env.ENABLE_CUSTOMER_DEVICE_PROTECTION !== 'false';
+  const isProtectionEnabled = process.env.NODE_ENV !== 'development' || process.env.ENABLE_CUSTOMER_DEVICE_PROTECTION !== 'false';
 
   if (isProtectionEnabled) {
     const approvedSession = request.cookies.get('customer_device_session');

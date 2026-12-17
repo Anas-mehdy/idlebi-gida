@@ -17,7 +17,7 @@ export default function AdminLoginPage() {
   useEffect(() => {
     async function checkActiveSession() {
       const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
+      if (session && (await supabase.rpc('is_catalog_admin')).data === true) {
         document.cookie = "admin_session=authenticated; path=/; max-age=86400; SameSite=Strict";
         router.push('/admin');
       }
@@ -31,19 +31,6 @@ export default function AdminLoginPage() {
     setLoading(true);
 
     try {
-      const isUrlConfigured = process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder');
-      
-      if (!isUrlConfigured) {
-        // Fallback for Demo mode
-        if (email === 'admin@idelbi.com' && password === 'admin123') {
-          document.cookie = "admin_session=authenticated; path=/; max-age=86400; SameSite=Strict";
-          router.push('/admin');
-          return;
-        } else {
-          throw new Error('البريد الإلكتروني أو كلمة المرور غير صحيحة (في الوضع التجريبي استخدم: admin@idelbi.com / admin123)');
-        }
-      }
-
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password: password
@@ -52,7 +39,10 @@ export default function AdminLoginPage() {
       if (error) throw error;
 
       if (data.session) {
-        // Set the middleware cookie
+        if ((await supabase.rpc('is_catalog_admin')).data !== true) {
+          await supabase.auth.signOut({ scope: 'local' });
+          throw new Error('ليس لديك صلاحية الإدارة');
+        }
         document.cookie = "admin_session=authenticated; path=/; max-age=86400; SameSite=Strict";
         router.push('/admin');
       }

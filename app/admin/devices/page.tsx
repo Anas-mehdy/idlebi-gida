@@ -1,4 +1,5 @@
 'use client';
+import { adminFetch } from '@/lib/auth/adminFetch';
 
 import React, { useState, useEffect } from 'react';
 import { 
@@ -43,7 +44,7 @@ export default function AdminDevicesPage() {
         ? `/api/admin/devices?status=${filterStatus}`
         : '/api/admin/devices';
         
-      const res = await fetch(url);
+      const res = await adminFetch(url);
       const data = await res.json();
       
       if (res.ok) {
@@ -63,7 +64,7 @@ export default function AdminDevicesPage() {
   const handleDeviceAction = async (deviceId: string, action: string, customerId?: string) => {
     setProcessingId(deviceId);
     try {
-      const res = await fetch('/api/admin/devices', {
+      const res = await adminFetch('/api/admin/devices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deviceId, action, customerId })

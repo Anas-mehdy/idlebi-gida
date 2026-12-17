@@ -3,7 +3,6 @@
 import React, { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { supabase } from '@/lib/supabase';
 import { useCart } from '@/context/CartContext';
 import { Search, ShoppingBag, Plus, Minus, Store, MessageCircle, AlertCircle, ShoppingCart, X, Package, Maximize2, Gift, Tag } from 'lucide-react';
 
@@ -50,37 +49,18 @@ const isOfferActive = (product: Product): boolean => {
 };
 
 
-// Fallback mock data if Supabase is not connected
-const MOCK_CATEGORIES: Category[] = [
-  { id: '1', name: 'بسكويت وحلويات', sort_order: 0 },
-  { id: '2', name: 'مشروبات وغازيات', sort_order: 1 },
-  { id: '3', name: 'معلبات وأغذية مجففة', sort_order: 2 },
-  { id: '4', name: 'البان وأجبان', sort_order: 3 }
-];
-
-const MOCK_PRODUCTS: Product[] = [
-  { id: 'p1', name: 'بسكويت شوكولاتة أولكر 12 قطعة', price: 45.00, category_id: '1', image_url: null },
-  { id: 'p2', name: 'شوكولاتة داماك بالفستق', price: 65.00, category_id: '1', image_url: null },
-  { id: 'p3', name: 'شاي تركي غوكسو 100 ظرف', price: 85.00, category_id: '2', image_url: null },
-  { id: 'p4', name: 'كوكا كولا علب 330 مل', price: 25.00, category_id: '2', image_url: null },
-  { id: 'p5', name: 'صلصة طماطم تات 800 غ', price: 55.00, category_id: '3', image_url: null },
-  { id: 'p6', name: 'أرز تركي بالدو 1 كغ', price: 70.00, category_id: '3', image_url: null },
-  { id: 'p7', name: 'جبنة بيضاء بينار 500 غ', price: 110.00, category_id: '4', image_url: null },
-  { id: 'p8', name: 'لبن زبادي سوتاس 1.5 كغ', price: 75.00, category_id: '4', image_url: null }
-];
-
 export default function CatalogPage() {
-  const { cart, addToCart, removeFromCart, totalQuantity, totalPrice } = useCart();
+  const { syncCatalog, cart, addToCart, removeFromCart, totalQuantity, totalPrice } = useCart();
   
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [usingMockData, setUsingMockData] = useState(false);
+  const [catalogError, setCatalogError] = useState(false);
   const [activePreviewImage, setActivePreviewImage] = useState<string | null>(null);
 
-  const [showPrices, setShowPrices] = useState(true);
+  const [showPrices, setShowPrices] = useState(false);
 
   // Helper functions and effect to handle browser/hardware back button when modal is open
   const openImagePreview = (url: string) => {
@@ -139,35 +119,25 @@ export default function CatalogPage() {
           const data = await res.json();
           setCategories(data.categories || []);
           setProducts(data.products || []);
-          setShowPrices(data.showPrices ?? true);
-          setUsingMockData(false);
+          syncCatalog(data.customerId, data.products || []);
+          setShowPrices(data.showPrices === true);
+          setCatalogError(false);
           return;
         }
 
-        // Direct Supabase fallback if API server route fallback needed
-        const isUrlConfigured = process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder');
-        if (!isUrlConfigured) {
-          throw new Error('Supabase environment variables not configured');
-        }
-
-        const { data: catData } = await supabase.from('categories').select('*').order('sort_order', { ascending: true });
-        const { data: prodData } = await supabase.from('products').select('*').order('name', { ascending: true });
-
-        setCategories(catData || []);
-        setProducts(prodData || []);
-        setUsingMockData(false);
-      } catch (err) {
-        console.warn('Loading demonstration catalog fallback.', err);
-        setCategories(MOCK_CATEGORIES);
-        setProducts(MOCK_PRODUCTS);
-        setUsingMockData(true);
+        throw new Error('Catalog unavailable');
+      } catch {
+        setCategories([]);
+        setProducts([]);
+        setShowPrices(false);
+        setCatalogError(true);
       } finally {
         setLoading(false);
       }
     }
 
     fetchData();
-  }, []);
+  }, [syncCatalog]);
 
   // Filter products by selected category and search query
   const filteredProducts = products.filter((product) => {
@@ -186,11 +156,11 @@ export default function CatalogPage() {
 
   return (
     <div className="flex-1 flex flex-col min-h-screen bg-slate-50 font-sans">
-      {/* Top Banner for Demo Mode */}
-      {usingMockData && (
+      {/* Catalog unavailable */}
+      {catalogError && (
         <div className="bg-amber-500 text-white px-4 py-1 text-center text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm shrink-0">
           <AlertCircle className="w-3.5 h-3.5" />
-          <span>وضع العرض التجريبي (غير متصل بقاعدة البيانات). لتفعيل قاعدة بياناتك الحية، يرجى إعداد ملف .env.local</span>
+          <span>تعذّر تحميل الكتالوج. أعد فتح رابطك الخاص أو حاول لاحقاً.</span>
         </div>
       )}
 
@@ -476,7 +446,7 @@ export default function CatalogPage() {
       </main>
 
       {/* Floating Bottom Cart Bar - Active only when items added */}
-      {totalQuantity > 0 && (
+      {!loading && !catalogError && totalQuantity > 0 && (
         <div className="sticky bottom-0 bg-transparent py-4 px-4 pointer-events-none z-50 shrink-0">
           <div className="max-w-md mx-auto pointer-events-auto">
             <Link
@@ -495,7 +465,7 @@ export default function CatalogPage() {
               
               <div className="flex items-center gap-2.5">
                 <span className="text-sm font-extrabold bg-[#128C7E] px-3.5 py-1.5 rounded-xl border border-teal-400/20">
-                  {totalPrice.toFixed(2)} TL
+                  {showPrices ? totalPrice.toFixed(2) + ' TL' : 'السلة'}
                 </span>
                 <span className="text-xs font-bold leading-none">عرض الفاتورة &larr;</span>
               </div>

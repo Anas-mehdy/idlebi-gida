@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { checkAdminAuth } from '@/lib/auth/adminAuth';
-import { generateRandomToken, hashToken } from '@/lib/auth/crypto';
 
 export async function GET(request: NextRequest) {
-  const auth = checkAdminAuth(request);
+  const auth = await checkAdminAuth(request);
   if (!auth.isAdmin) {
     return NextResponse.json({ error: auth.error }, { status: 401 });
   }
@@ -67,7 +66,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = checkAdminAuth(request);
+  const auth = await checkAdminAuth(request);
   if (!auth.isAdmin) {
     return NextResponse.json({ error: auth.error }, { status: 401 });
   }
@@ -110,24 +109,11 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Update device status to approved
-      await supabaseAdmin
-        .from('customer_devices')
-        .update({ status: 'approved', approved_at: now })
-        .eq('id', deviceId);
-
-      // Create a valid customer_session record linked to this device
-      const sessionToken = generateRandomToken(32);
-      const sessionTokenHash = hashToken(sessionToken);
-
-      const expiresAt = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString(); // 180 days session
-
-      await supabaseAdmin.from('customer_sessions').insert({
-        customer_id: device.customer_id,
-        device_id: deviceId,
-        session_token_hash: sessionTokenHash,
-        expires_at: expiresAt
-      });
+      // The waiting browser alone receives a session upon redemption.
+      const { error: approvalError } = await supabaseAdmin.from('customer_devices')
+        .update({ status: 'approved', approved_at: now, revoked_at: null, blocked_at: null, rejected_at: null })
+        .eq('id', deviceId).select('id').single();
+      if (approvalError) throw approvalError;
 
       // Log security event
       await supabaseAdmin.from('security_events').insert({

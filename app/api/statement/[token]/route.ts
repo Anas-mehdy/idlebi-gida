@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import { checkAdminAuth } from '@/lib/auth/adminAuth';
+import { verifyCustomerSession } from '@/lib/auth/customerSession';
 import { isOfferActive } from '@/lib/offerHelpers';
 
 export async function GET(
@@ -13,28 +15,15 @@ export async function GET(
       return NextResponse.json({ error: 'الرابط غير صالح' }, { status: 400 });
     }
 
-    // 1. Find customer by statement_token or ID
-    let { data: customer, error: custError } = await supabaseAdmin
-      .from('customers')
-      .select('id, name, show_prices, statement_token, created_at')
-      .eq('statement_token', token)
-      .maybeSingle();
-
-    if (!customer) {
-      // Check by customer UUID directly
-      const { data: custById } = await supabaseAdmin
-        .from('customers')
-        .select('id, name, show_prices, statement_token, created_at')
-        .eq('id', token)
-        .maybeSingle();
-
-      if (custById) {
-        customer = custById;
-      }
+    const admin = (await checkAdminAuth(request)).isAdmin;
+    const auth = admin ? null : await verifyCustomerSession(request);
+    if (!admin && (!auth?.isAllowed || !auth.showPrices || !auth.customerId)) {
+      return NextResponse.json({ error: 'غير مصرح' }, { status: 403 });
     }
-
-    if (!customer) {
-      return NextResponse.json({ error: 'كشف الحساب غير موجود أو تم إلغاء الرابط' }, { status: 404 });
+    const { data: customer, error } = await supabaseAdmin.from('customers')
+      .select('id, name, statement_token').eq('statement_token', token).maybeSingle();
+    if (error || !customer || (!admin && customer.id !== auth?.customerId)) {
+      return NextResponse.json({ error: 'كشف الحساب غير متاح' }, { status: 404 });
     }
 
     // 2. Fetch all orders for this customer
@@ -68,7 +57,7 @@ export async function GET(
           )
         )
       `)
-      .or(`customer_id.eq.${customer.id},customer_name.eq.${customer.name}`)
+      .eq('customer_id', customer.id)
       .order('created_at', { ascending: false });
 
     if (ordersError) throw ordersError;
@@ -84,13 +73,14 @@ export async function GET(
       .order('created_at', { ascending: false });
 
     if (orderIds.length > 0) {
-      paymentsQuery = paymentsQuery.or(`customer_id.eq.${customer.id},order_id.in.(${orderIds.join(',')})`);
+      paymentsQuery = paymentsQuery.or(`customer_id.eq.${customer.id},and(customer_id.is.null,order_id.in.(${orderIds.join(',')}))`);
     } else {
       paymentsQuery = paymentsQuery.eq('customer_id', customer.id);
     }
 
     const { data: payData, error: payError } = await paymentsQuery;
-    if (!payError && payData) {
+    if (payError) throw payError;
+    if (payData) {
       paymentsList = payData;
     }
 
@@ -162,6 +152,6 @@ export async function GET(
     });
   } catch (err: any) {
     console.error('Error loading customer statement API:', err);
-    return NextResponse.json({ error: 'حدث خطأ أثناء جلب كشف الحساب', details: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'حدث خطأ أثناء جلب كشف الحساب' }, { status: 500 });
   }
 }
