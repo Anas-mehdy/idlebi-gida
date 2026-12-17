@@ -1,4 +1,5 @@
 'use client';
+import { adminFetch } from '@/lib/auth/adminFetch';
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
@@ -98,7 +99,7 @@ export default function AdminStatistics() {
     try {
       const isUrlConfigured = process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder');
       if (isUrlConfigured) {
-        const res = await fetch('/api/admin/orders/assign-customer', {
+        const res = await adminFetch('/api/admin/orders/assign-customer', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

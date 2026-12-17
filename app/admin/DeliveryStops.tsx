@@ -1,62 +1,100 @@
 'use client';
+import { adminFetch } from '@/lib/auth/adminFetch';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { GripVertical, ChevronUp, ChevronDown } from 'lucide-react';
-import { deliveryDay, moveStop } from '@/lib/deliveryRoute';
+import { deliveryDay, moveStop, groupStops } from '@/lib/deliveryRoute';
 
 export function useDeliveryRoute() {
   const [ids, setIds] = useState<string[]>([]);
   const [day, setDay] = useState('');
-  const [state, setState] = useState<'loading'|'ready'|'saving'|'saved'|'offline'>('loading');
+  const [state, setState] = useState<'loading'|'ready'|'saving'|'saved'|'offline'|'conflict'>('loading');
+  const version = useRef<string|null>(null);
+  const generation = useRef(0);
+  const dirty = useRef(false);
+  const refresh = useRef<(discard:boolean)=>Promise<void>>(async () => {});
+  function cache(date: string, ids: string[], pending: boolean) {
+    try {
+      localStorage.setItem('delivery:' + date, JSON.stringify({ids, pending, version: version.current}));
+    } catch { /* Keep the in-memory copy. */ }
+  }
   useEffect(() => {
-    let disposed = false;
     let current = '';
-    async function load() {
+    async function load(discard = false) {
       const next = deliveryDay();
-      if (current === next) return;
-      current = next;
-      setDay(next);
-      setState('loading');
-      setIds([]);
+      const changed = current !== next;
+      if (!changed && dirty.current && !discard) return;
+      const request = ++generation.current;
+      if (changed) {
+        current = next;
+        setDay(next);
+        setState('loading');
+        setIds([]);
+        version.current = null;
+        dirty.current = false;
+        try {
+          const cached = JSON.parse(localStorage.getItem('delivery:' + next) || 'null');
+          if (Array.isArray(cached?.ids)) {
+            setIds(cached.ids);
+            version.current = cached.version ?? null;
+            if (cached.pending) {
+              dirty.current = true;
+              setState('offline');
+              return;
+            }
+          }
+        } catch { /* no cache */ }
+      }
       try {
-        const response = await fetch('/api/admin/delivery-route', { cache: 'no-store' });
+        const response = await adminFetch('/api/admin/delivery-route', {signal: AbortSignal.timeout(12000)});
         if (!response.ok) throw new Error();
         const data = await response.json();
-        if (disposed || current !== next) return;
+        if (request !== generation.current) return;
         if (data.day !== next || !Array.isArray(data.ids)) throw new Error();
+        dirty.current = false;
+        version.current = data.version;
+        cache(next,data.ids,false);
         setIds(data.ids);
         setState('ready');
       } catch {
-        if (disposed || current !== next) return;
-        try {
-          const cached = JSON.parse(localStorage.getItem('delivery:' + next) || '[]');
-          if (Array.isArray(cached)) setIds(cached);
-        } catch { /* Storage unavailable */ }
-        setState('offline');
+        if (request === generation.current) setState('offline');
       }
     }
-    void load();
-    const timer = setInterval(load, 30000);
-    return () => { disposed = true; clearInterval(timer); };
+    refresh.current = load;
+    const poll = () => { void load(); };
+    poll();
+    const timer = setInterval(poll, 30000);
+    window.addEventListener('focus',poll);
+    return () => { generation.current++; clearInterval(timer); window.removeEventListener('focus',poll); };
   }, []);
 
   async function save(next: string[]) {
     if (day !== deliveryDay() || state === 'loading' || state === 'saving') return;
+    const request = ++generation.current;
+    dirty.current = true;
     setIds(next);
+    cache(day,next,true);
     setState('saving');
     try {
-      const response = await fetch('/api/admin/delivery-route', {
+      const response = await adminFetch('/api/admin/delivery-route', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ day, ids: next })
+        signal: AbortSignal.timeout(12000),
+        body: JSON.stringify({ day, ids: next, version: version.current })
       });
+      if (request !== generation.current) return;
+      if (response.status === 409) { setState('conflict'); return; }
       if (!response.ok) throw new Error();
-      if (day === deliveryDay()) setState('saved');
+      const data = await response.json();
+      if (request !== generation.current || day !== deliveryDay()) return;
+      version.current = data.version;
+      dirty.current = false;
+      cache(day,next,false);
+      setState('saved');
     } catch {
-      if (day === deliveryDay()) setState('offline');
+      if (request === generation.current) setState('offline');
     }
-    try { localStorage.setItem('delivery:' + day, JSON.stringify(next)); } catch { /* Best effort */ }
   }
-  return { ids, save, state };
+  return { ids, save, state, reload: () => refresh.current(true) };
 }
 
 export function DeliveryStops({ stops, route }: {
@@ -65,15 +103,17 @@ export function DeliveryStops({ stops, route }: {
 }) {
   const [drag, setDrag] = useState<{from: number; to: number} | null>(null);
   const busy = route.state === 'loading' || route.state === 'saving';
-  const ids = stops.map(s => String(s.id));
+  const groups = groupStops(stops);
+  const ids = groups.flat().map(s => String(s.id));
   function move(from: number, to: number) {
-    const next = moveStop(ids, from, to);
-    if (ids !== next) void route.save(next);
+    const indexes = groups.map((_,i) => String(i));
+    const next = moveStop(indexes, from, to);
+    if (indexes !== next) void route.save(next.flatMap(i => groups[Number(i)].map(s => String(s.id))));
   }
   return <section className="rounded-2xl border border-teal-200 bg-teal-50 p-3 text-sm">
     <h3 className="font-bold text-teal-950">ترتيب التوصيل اليوم</h3>
     <p className="mb-2 text-xs text-teal-900">اسحب من المقبض أو استخدم السهمين. أول زبون بالأعلى، ويتبع التجميع والطباعة نفس الترتيب.</p>
-    {stops.map((stop, index) => <div key={stop.id} data-stop={index}
+    {groups.map(([stop], index) => <div key={stop.id} data-stop={index}
       className={'flex items-center gap-2 rounded-xl mb-1 p-1 border ' +
         (drag?.to === index ? 'border-teal-600 bg-teal-100' : 'border-transparent bg-white')}>
       <button type="button" disabled={busy} aria-label={'سحب ' + stop.customer_name}
@@ -94,10 +134,10 @@ export function DeliveryStops({ stops, route }: {
         onLostPointerCapture={() => setDrag(null)}
         onPointerCancel={() => setDrag(null)}><GripVertical size={20}/></button>
       <strong className="text-teal-800">{index + 1}</strong>
-      <span className="flex-1">{stop.customer_name}</span>
+      <span className="flex-1">{stop.customer_name}{groups[index].length > 1 && ' (' + groups[index].length + ' فواتير)'}</span>
       <button type="button" className="p-2 disabled:opacity-25" disabled={busy || !index}
         aria-label={'تقديم ' + stop.customer_name} onClick={() => move(index,index-1)}><ChevronUp size={20}/></button>
-      <button type="button" className="p-2 disabled:opacity-25" disabled={busy || index === stops.length-1}
+      <button type="button" className="p-2 disabled:opacity-25" disabled={busy || index === groups.length-1}
         aria-label={'تأخير ' + stop.customer_name} onClick={() => move(index,index+1)}><ChevronDown size={20}/></button>
     </div>)}
     <div role="status" className="text-xs mt-2">
@@ -105,6 +145,9 @@ export function DeliveryStops({ stops, route }: {
       {route.state === 'saving' && 'جارٍ الحفظ…'}
       {route.state === 'saved' && 'تم حفظ ترتيب اليوم'}
       {route.state === 'offline' && <span className="text-amber-900">تعذّرت المزامنة مع الخادم. راجع الترتيب قبل الحفظ. </span>}
+      {route.state === 'conflict' && <span>تغيّر الترتيب على جهاز آخر. النسخة المحلية محفوظة. </span>}
+      {(route.state === 'offline' || route.state === 'conflict') && <button type="button" className="underline mx-2"
+        onClick={() => { if (confirm('استبدال الترتيب المحلي بنسخة الخادم؟')) void route.reload(); }}>تحميل نسخة الخادم</button>}
       {!busy && <button type="button" className="underline font-bold" onClick={() => route.save(ids)}>حفظ الترتيب الحالي</button>}
     </div>
   </section>;

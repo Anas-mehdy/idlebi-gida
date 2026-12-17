@@ -22,3 +22,18 @@ test('shared products keep totals, breakdown follows stops', () => {
   assert.equal(sorted[1].customerBreakdown[0].customerName,'b');
   assert.equal(items[1].customerBreakdown[0].customerName,'a');
 });
+test('invoices remain separate and adjacent by customer ID, including new orders', () => {
+  const invoices = ['a','b','c','d'].map((id,i)=>({...order(id), customer_name:'same',
+    customer_id:['1','2','1','3'][i], total_price:10+i}));
+  const original=structuredClone(invoices);
+  const sorted=sequence(invoices,['a','b']);
+  assert.deepEqual(sorted.map(o=>o.id),['a','c','b','d']);
+  assert.deepEqual(sorted.map(o=>o.total_price),[10,12,11,13]);
+  assert.deepEqual(invoices,original);
+});
+test('postponed invoice returns to its saved position and delivered one leaves',()=>{
+  const saved=['b','a'];
+  for(const [status,expected] of [['postponed',['a']],['pending',['b','a']],['delivered',['a']]]) {
+    assert.deepEqual(sequence([order('a'),order('b',status)],saved).map(x=>x.id),expected);
+  }
+});

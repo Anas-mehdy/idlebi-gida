@@ -50,7 +50,7 @@ const isOfferActive = (product: Product): boolean => {
 
 
 export default function CatalogPage() {
-  const { cart, addToCart, removeFromCart, totalQuantity, totalPrice } = useCart();
+  const { syncCatalog, cart, addToCart, removeFromCart, totalQuantity, totalPrice } = useCart();
   
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -60,7 +60,7 @@ export default function CatalogPage() {
   const [catalogError, setCatalogError] = useState(false);
   const [activePreviewImage, setActivePreviewImage] = useState<string | null>(null);
 
-  const [showPrices, setShowPrices] = useState(true);
+  const [showPrices, setShowPrices] = useState(false);
 
   // Helper functions and effect to handle browser/hardware back button when modal is open
   const openImagePreview = (url: string) => {
@@ -119,7 +119,8 @@ export default function CatalogPage() {
           const data = await res.json();
           setCategories(data.categories || []);
           setProducts(data.products || []);
-          setShowPrices(data.showPrices ?? true);
+          syncCatalog(data.customerId, data.products || []);
+          setShowPrices(data.showPrices === true);
           setCatalogError(false);
           return;
         }
@@ -136,7 +137,7 @@ export default function CatalogPage() {
     }
 
     fetchData();
-  }, []);
+  }, [syncCatalog]);
 
   // Filter products by selected category and search query
   const filteredProducts = products.filter((product) => {
@@ -445,7 +446,7 @@ export default function CatalogPage() {
       </main>
 
       {/* Floating Bottom Cart Bar - Active only when items added */}
-      {totalQuantity > 0 && (
+      {!loading && !catalogError && totalQuantity > 0 && (
         <div className="sticky bottom-0 bg-transparent py-4 px-4 pointer-events-none z-50 shrink-0">
           <div className="max-w-md mx-auto pointer-events-auto">
             <Link
@@ -464,7 +465,7 @@ export default function CatalogPage() {
               
               <div className="flex items-center gap-2.5">
                 <span className="text-sm font-extrabold bg-[#128C7E] px-3.5 py-1.5 rounded-xl border border-teal-400/20">
-                  {totalPrice.toFixed(2)} TL
+                  {showPrices ? totalPrice.toFixed(2) + ' TL' : 'السلة'}
                 </span>
                 <span className="text-xs font-bold leading-none">عرض الفاتورة &larr;</span>
               </div>

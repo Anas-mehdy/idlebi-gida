@@ -17,6 +17,7 @@ interface CartContextType {
   removeFromCart: (productId: string) => void;
   updateQuantity: (productId: string, quantity: number) => void;
   clearCart: () => void;
+  syncCatalog: (owner: string, products: Pick<CartItem,'id'|'price'>[]) => void;
   totalQuantity: number;
   totalPrice: number;
 }
@@ -44,11 +45,22 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isLoaded) return;
     try {
-      localStorage.setItem('idelbi_cart', JSON.stringify(cart));
+      localStorage.setItem('idelbi_cart', JSON.stringify(cart.map(item => ({ ...item, price: null }))));
     } catch (error) {
       console.error('Failed to save cart to localStorage', error);
     }
   }, [cart, isLoaded]);
+
+  const syncCatalog = React.useCallback((owner: string, products: Pick<CartItem,'id'|'price'>[]) => {
+    try {
+      const previous = localStorage.getItem('cart_owner');
+      localStorage.setItem('cart_owner', owner);
+      if (previous && previous !== owner) { setCart([]); return; }
+    } catch { /* storage unavailable */ }
+    const prices = new Map(products.map(p => [p.id,p.price]));
+    setCart(items => items.filter(item => prices.has(item.id))
+      .map(item => ({...item, price: prices.get(item.id) ?? null})));
+  }, []);
 
   const addToCart = (product: { id: string; name: string; price: number | null; image_url: string | null; applied_offer?: string | null }) => {
     setCart((prevCart) => {
@@ -104,6 +116,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         updateQuantity,
         clearCart,
         totalQuantity,
+        syncCatalog,
         totalPrice,
       }}
     >

@@ -22,17 +22,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
     async function checkSession() {
       try {
-        const isUrlConfigured = process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder');
-        
-        if (!isUrlConfigured) {
-          // Bypassed session check in Demo mode
-          setAdminEmail('admin@idelbi.com');
-          setCheckingAuth(false);
-          return;
-        }
-
         const { data: { session } } = await supabase.auth.getSession();
-        if (!session) {
+        if (!session || (await supabase.rpc('is_catalog_admin')).data !== true) {
           // Force delete cookie and redirect
           document.cookie = "admin_session=; path=/; max-age=0; SameSite=Strict";
           router.push('/admin/login');
@@ -41,7 +32,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           setCheckingAuth(false);
         }
       } catch (err) {
-        console.error(err);
+        router.replace('/admin/login');
       }
     }
     checkSession();

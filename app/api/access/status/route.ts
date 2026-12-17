@@ -17,20 +17,19 @@ export async function GET(request: NextRequest) {
       const sessionHash = hashToken(approvedToken);
       const { data: sessionData } = await supabaseAdmin
         .from('customer_sessions')
-        .select('id, expires_at, customer_id, customers!inner(status), customer_devices!inner(id, status, customer_id)')
+        .select('id, revoked_at, expires_at, customer_id, customers!inner(status), customer_devices!inner(id, status, customer_id)')
         .eq('session_token_hash', sessionHash)
         .maybeSingle();
 
-      if (sessionData) {
+      if (sessionData && !sessionData.revoked_at) {
         const device = sessionData.customer_devices as any;
         if (device?.status === 'approved' && device.customer_id === sessionData.customer_id &&
-            (sessionData.customers as any)?.status !== 'suspended' &&
+            (sessionData.customers as any)?.status === 'active' &&
             Date.parse(sessionData.expires_at) > Date.now()) {
-          console.log('[DeviceStatus] Active approved session found for device_id:', device.id);
           const res = NextResponse.json({
             approved: true,
             status: 'approved',
-            sessionToken: approvedToken,
+
             deviceId: device.id,
             redirectTo: '/'
           });
@@ -67,18 +66,15 @@ export async function GET(request: NextRequest) {
       }
 
       if (!deviceData) {
-        console.log('[DeviceStatus] Pending device record not found in DB');
         return NextResponse.json({ approved: false, status: 'unauthorized', redirectUrl: '/access/status?reason=unauthorized' });
       }
 
       const customer = deviceData.customers as any;
-      if (customer?.status === 'suspended') {
-        console.log('[DeviceStatus] Customer account suspended for device_id:', deviceData.id);
+      if (customer?.status !== 'active') {
         return NextResponse.json({ approved: false, status: 'suspended', redirectUrl: '/access/status?reason=suspended' });
       }
 
       const currentStatus = deviceData.status;
-      console.log('[DeviceStatus] Checked pending token, device_id:', deviceData.id, 'DB status:', currentStatus);
 
       if (currentStatus === 'pending') {
         return NextResponse.json({
@@ -99,31 +95,23 @@ export async function GET(request: NextRequest) {
       if (currentStatus === 'approved') {
         const sessionToken = generateRandomToken(32);
         const sessionTokenHash = hashToken(sessionToken);
-        const DURATION_180_DAYS_MS = 180 * 24 * 60 * 60 * 1000;
         const DURATION_180_DAYS_SEC = 180 * 24 * 60 * 60;
-        const expiresAt = new Date(Date.now() + DURATION_180_DAYS_MS).toISOString();
-
-        // Create new customer session in DB
-        const { error: sessionInsertErr } = await supabaseAdmin
-          .from('customer_sessions')
-          .insert({
-            customer_id: deviceData.customer_id,
-            device_id: deviceData.id,
-            session_token_hash: sessionTokenHash,
-            expires_at: expiresAt
-          });
+        const [linkId, nonce] = pendingToken.split('.');
+        if (!nonce) return NextResponse.json({ approved: false, status: 'unauthorized', redirectUrl: '/access/status?reason=unauthorized' });
+        const { data: claimed, error: sessionInsertErr } = await supabaseAdmin.rpc('redeem_registration', {
+          p_device: deviceData.id, p_link: linkId, p_pending: deviceHash, p_session: sessionTokenHash
+        });
+        if (!claimed && !sessionInsertErr) return NextResponse.json({ approved: false, status: 'revoked', redirectUrl: '/access/status?reason=revoked' });
 
         if (sessionInsertErr) {
           console.error('[DeviceStatus] Failed to insert customer session:', sessionInsertErr);
           return NextResponse.json({ approved: false, status: 'error', error: 'Failed to create session' }, { status: 500 });
         }
 
-        console.log('[DeviceStatus] Successfully upgraded approved device session for device_id:', deviceData.id);
-
         const response = NextResponse.json({
           approved: true,
           status: 'approved',
-          sessionToken,
+
           deviceId: deviceData.id,
           redirectTo: '/'
         });

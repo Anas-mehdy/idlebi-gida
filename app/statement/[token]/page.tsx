@@ -1,4 +1,5 @@
 'use client';
+import { adminFetch } from '@/lib/auth/adminFetch';
 
 import React, { useState, useEffect, use } from 'react';
 import { supabase } from '@/lib/supabase';
@@ -70,7 +71,7 @@ export default function CustomerStatementPage({ params }: { params: Promise<{ to
       setLoading(true);
       setError(null);
 
-      const res = await fetch(`/api/statement/${token}`);
+      const res = await adminFetch(`/api/statement/${token}`);
       const json = await res.json();
 
       if (res.ok && json.success) {
@@ -78,53 +79,7 @@ export default function CustomerStatementPage({ params }: { params: Promise<{ to
         return;
       }
 
-      const localCustomers = JSON.parse(localStorage.getItem('idlebi_customers') || '[]');
-      const matchedCust = localCustomers.find((c: any) => c.statement_token === token || c.id === token || c.name === decodeURIComponent(token));
-
-      if (matchedCust) {
-        const mockStatement: StatementData = {
-          customer: {
-            id: matchedCust.id,
-            name: matchedCust.name,
-            show_prices: true
-          },
-          summary: {
-            total_invoices_amount: 14500,
-            total_paid_amount: 9500,
-            total_remaining_debt: 5000,
-            total_invoices_count: 2,
-            total_payments_count: 2
-          },
-          orders: [
-            {
-              id: 'ord-101',
-              created_at: new Date().toISOString(),
-              status: 'pending',
-              total_price: 6000,
-              order_items: [
-                { id: 'item-1', product_name: 'شاي تركي غوكسو 100 ظرف', quantity: 20, price_at_purchase: 85, applied_offer: 'اشتر 10 واحصل على 1 مجاناً' },
-                { id: 'item-2', product_name: 'كوكا كولا علب 330 مل', quantity: 172, price_at_purchase: 25 }
-              ]
-            },
-            {
-              id: 'ord-102',
-              created_at: new Date(Date.now() - 86400000 * 3).toISOString(),
-              status: 'delivered',
-              total_price: 8500,
-              order_items: [
-                { id: 'item-3', product_name: 'سمنة البقرة الحلوب 800غ', quantity: 50, price_at_purchase: 170 }
-              ]
-            }
-          ],
-          payments: [
-            { id: 'pay-1', amount: 5000, note: 'حوالة بنكية من حساب المحل', created_at: new Date(Date.now() - 86400000 * 2).toISOString() },
-            { id: 'pay-2', amount: 4500, note: 'تسديد نقداً مع السائق', created_at: new Date(Date.now() - 86400000 * 1).toISOString() }
-          ]
-        };
-        setData(mockStatement);
-      } else {
-        throw new Error(json.error || 'لم يتم العثور على كشف حساب مطابق لهذا الرابط');
-      }
+      throw new Error(json.error || 'كشف الحساب غير متاح');
     } catch (err: any) {
       console.error('Error fetching statement:', err);
       setError(err.message || 'حدث خطأ في تحميل كشف الحساب');

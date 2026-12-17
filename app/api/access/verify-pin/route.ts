@@ -15,17 +15,18 @@ export async function POST(request: NextRequest) {
     // 1. Fetch access link & customer
     const { data: linkData, error: linkError } = await supabaseAdmin
       .from('customer_access_links')
-      .select('id, customer_id, customers(id, name, status, pin_hash, max_devices)')
+      .select('id, status, revoked_at, expires_at, customer_id, customers(id, name, status, pin_hash, max_devices)')
       .eq('token_hash', tokenHash)
       .single();
 
-    if (linkError || !linkData) {
+    if (linkError || !linkData || linkData.status !== 'active' || linkData.revoked_at ||
+        (linkData.expires_at != null && !(Date.parse(linkData.expires_at) > Date.now()))) {
       return NextResponse.json({ error: 'رابط الدخول غير صالح أو تم إلغاؤه' }, { status: 404 });
     }
 
     const customer = linkData.customers as any;
 
-    if (customer.status === 'suspended') {
+    if (customer.status !== 'active') {
       return NextResponse.json({ error: 'حساب هذا الزبون موقوف حالياً' }, { status: 403 });
     }
 
@@ -58,14 +59,13 @@ export async function POST(request: NextRequest) {
       const sessionHash = hashToken(approvedCookie.value);
       const { data: activeSession } = await supabaseAdmin
         .from('customer_sessions')
-        .select('id, expires_at, customer_id, customer_devices!inner(id, status)')
+        .select('id, expires_at, revoked_at, customer_id, customer_devices!inner(id, status, customer_id)')
         .eq('session_token_hash', sessionHash)
         .maybeSingle();
 
       if (activeSession && activeSession.customer_id === customer.id) {
         const dev = activeSession.customer_devices as any;
-        if (dev?.status === 'approved' && new Date(activeSession.expires_at).getTime() > Date.now()) {
-          console.log('[VerifyPin] Active approved session found. Bypassing duplicate device creation.');
+        if (!activeSession.revoked_at && dev?.customer_id === customer.id && dev.status === 'approved' && new Date(activeSession.expires_at).getTime() > Date.now()) {
           return NextResponse.json({
             success: true,
             status: 'approved',
@@ -82,7 +82,7 @@ export async function POST(request: NextRequest) {
 
     // 4. Check if pending cookie exists matching an existing device
     const pendingCookie = request.cookies.get('customer_pending_session');
-    if (pendingCookie?.value) {
+    if (pendingCookie?.value.startsWith(linkData.id + '.')) {
       const pendingHash = hashToken(pendingCookie.value);
       const { data: existingDevice } = await supabaseAdmin
         .from('customer_devices')
@@ -91,7 +91,6 @@ export async function POST(request: NextRequest) {
         .maybeSingle();
 
       if (existingDevice && existingDevice.customer_id === customer.id) {
-        console.log('[VerifyPin] Reusing existing pending device record:', existingDevice.id);
         await supabaseAdmin
           .from('customer_devices')
           .update({ last_seen_at: now, last_ip: ip })
@@ -106,7 +105,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-
     // 6. Count current approved devices
     const { count: approvedCount } = await supabaseAdmin
       .from('customer_devices')
@@ -118,7 +116,7 @@ export async function POST(request: NextRequest) {
     const isOverLimit = (approvedCount || 0) >= maxDevices;
 
     // 7. Create new device request if no match exists
-    const deviceToken = generateRandomToken(32);
+    const deviceToken = linkData.id + '.' + generateRandomToken(32);
     const deviceTokenHash = hashToken(deviceToken);
 
     const { data: newDeviceData, error: deviceError } = await supabaseAdmin
@@ -141,8 +139,6 @@ export async function POST(request: NextRequest) {
       throw deviceError;
     }
 
-    console.log('[VerifyPin] Created new device request:', newDeviceData.id);
-
     const response = NextResponse.json({
       success: true,
       status: isOverLimit ? 'limit_reached' : 'pending',
@@ -155,6 +151,7 @@ export async function POST(request: NextRequest) {
         : 'تم تسجيل الطلب بنجاح وهو بانتظار موافقة الأدمن.'
     });
 
+    response.cookies.delete('customer_device_session');
     response.cookies.set('customer_pending_session', deviceToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',

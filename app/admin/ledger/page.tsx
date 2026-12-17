@@ -1,4 +1,5 @@
 'use client';
+import { adminFetch } from '@/lib/auth/adminFetch';
 
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
@@ -104,7 +105,7 @@ export default function AdminLedgerPage() {
         throw new Error('Using local/mock storage mode');
       }
 
-      const res = await fetch('/api/admin/ledger');
+      const res = await adminFetch('/api/admin/ledger');
       const data = await res.json();
 
       if (!res.ok || !data.success) {
@@ -230,7 +231,7 @@ export default function AdminLedgerPage() {
     setIsUpdating(true);
     try {
       if (!usingMock) {
-        const res = await fetch('/api/admin/payments', {
+        const res = await adminFetch('/api/admin/payments', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -265,7 +266,7 @@ export default function AdminLedgerPage() {
     setIsUpdating(true);
     try {
       if (!usingMock) {
-        const res = await fetch(`/api/admin/payments?id=${paymentId}`, {
+        const res = await adminFetch(`/api/admin/payments?id=${paymentId}`, {
           method: 'DELETE'
         });
         const data = await res.json();
@@ -290,7 +291,7 @@ export default function AdminLedgerPage() {
     setIsUpdating(true);
     try {
       if (!usingMock) {
-        const res = await fetch('/api/admin/orders/assign-customer', {
+        const res = await adminFetch('/api/admin/orders/assign-customer', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

@@ -14,7 +14,7 @@ export interface CustomerSessionResult {
 }
 
 export function isDeviceProtectionEnabled(): boolean {
-  return process.env.ENABLE_CUSTOMER_DEVICE_PROTECTION !== 'false';
+  return process.env.NODE_ENV !== 'development' || process.env.ENABLE_CUSTOMER_DEVICE_PROTECTION !== 'false';
 }
 
 /**
@@ -45,7 +45,7 @@ export async function verifyCustomerSession(request: NextRequest): Promise<Custo
         .from('customer_sessions')
         .select(`
           id,
-          expires_at,
+          expires_at, revoked_at,
           customer_id,
           device_id,
           customer_devices!inner (
@@ -64,13 +64,13 @@ export async function verifyCustomerSession(request: NextRequest): Promise<Custo
         .eq('session_token_hash', sessionHash)
         .single();
 
-      if (!sessionError && sessionData) {
+      if (!sessionError && sessionData && !sessionData.revoked_at) {
         const customer = sessionData.customers as any;
         const device = sessionData.customer_devices as any;
         const expiresAt = new Date(sessionData.expires_at).getTime();
 
         // Check if customer is suspended
-        if (customer.status === 'suspended') {
+        if (customer.status !== 'active') {
           return {
             isAllowed: false,
             status: 'suspended',
@@ -87,7 +87,7 @@ export async function verifyCustomerSession(request: NextRequest): Promise<Custo
             customerId: customer.id,
             customerName: customer.name,
             deviceId: device.id,
-            showPrices: customer.show_prices ?? true,
+            showPrices: customer.show_prices === true,
             rehydrateToken: !cookieApprovedToken && headerApprovedToken ? headerApprovedToken : undefined
           };
         } else if (device.status === 'blocked') {
@@ -127,7 +127,7 @@ export async function verifyCustomerSession(request: NextRequest): Promise<Custo
 
       if (deviceData) {
         const customer = deviceData.customers as any;
-        if (customer?.status === 'suspended') {
+        if (customer?.status !== 'active') {
           return {
             isAllowed: false,
             status: 'suspended',

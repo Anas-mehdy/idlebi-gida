@@ -1,8 +1,9 @@
 'use client';
+import { adminFetch } from '@/lib/auth/adminFetch';
 
 import React, { useState, useEffect } from 'react';
 import { DeliveryStops, useDeliveryRoute } from './DeliveryStops';
-import { sequence, routeSummary } from '@/lib/deliveryRoute';
+import { customerKey, sequence, routeSummary } from '@/lib/deliveryRoute';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { ShoppingBag, Users, CheckSquare, ClipboardList, TrendingUp, DollarSign, Clock, AlertCircle, Trash2, Save, Copy, X, CalendarClock, Printer, Plus, Search, Download, ChevronDown, ChevronUp, Edit2, Gift, Tag, Receipt, UserCheck, CheckCircle2 } from 'lucide-react';
@@ -35,6 +36,7 @@ interface OrderItem {
 
 interface Order {
   id: string;
+  customer_id?: string | null;
   customer_name: string;
   total_price: number;
   status: 'pending' | 'delivered' | 'postponed';
@@ -49,6 +51,7 @@ interface AggregatedItem {
   imageUrl?: string | null;
   inventoryStock?: number | null;
   customerBreakdown: {
+    customerKey: string;
     customerName: string;
     quantity: number;
   }[];
@@ -123,7 +126,7 @@ export default function AdminDashboard() {
     try {
       const isUrlConfigured = process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder');
       if (isUrlConfigured) {
-        const res = await fetch('/api/admin/orders/assign-customer', {
+        const res = await adminFetch('/api/admin/orders/assign-customer', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -138,15 +141,10 @@ export default function AdminDashboard() {
       }
 
       // Update local state
-      setOrders(prev => prev.map(o => {
-        if (o.id === assignModalOrder.id) {
-          return {
-            ...o,
-            customer_name: selectedCust.name
-          };
-        }
-        return o;
-      }));
+      const assigned = orders.map(o => o.id === assignModalOrder.id
+        ? { ...o, customer_id: selectedCust.id, customer_name: selectedCust.name } : o);
+      setOrders(assigned);
+      calculateStats(assigned);
 
       setAssignModalOrder(null);
       setSelectedCustomerForAssign('');
@@ -202,23 +200,23 @@ export default function AdminDashboard() {
   const activeOrdersList = sequence(orders, route.ids);
   const aggregatedItems = routeSummary(rawItems, activeOrdersList);
   const printedAggregatedItems = aggregatedItems
-    .filter(item => !excludedAggregatedItems[item.productName])
+    .filter(item => !excludedAggregatedItems[item.routeKey])
     .map(item => ({
       ...item,
       selectedCustomerBreakdown: item.customerBreakdown.filter(customer =>
-        isBreakdownSelected(item.productName, customer.customerName)
+        isBreakdownSelected(item.routeKey, customer.customerKey)
       )
     }));
 
   const allSelected =
     aggregatedItems.length > 0 &&
-    aggregatedItems.every(item => !excludedAggregatedItems[item.productName]);
+    aggregatedItems.every(item => !excludedAggregatedItems[item.routeKey]);
 
   const toggleSelectAllAggregatedItems = () => {
     if (allSelected) {
       const newExcluded: Record<string, boolean> = {};
       aggregatedItems.forEach(item => {
-        newExcluded[item.productName] = true;
+        newExcluded[item.routeKey] = true;
       });
       setExcludedAggregatedItems(newExcluded);
     } else {
@@ -263,7 +261,9 @@ export default function AdminDashboard() {
     }
   ];
 
+  const [orderError, setOrderError] = useState(false);
   const fetchOrders = async () => {
+    setOrderError(false);
     try {
       setLoading(true);
       const isUrlConfigured = process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder');
@@ -379,7 +379,10 @@ export default function AdminDashboard() {
       calculateStats(typedOrders);
       setUsingMockData(false);
     } catch (err) {
-      console.warn('Could not fetch active orders from database. Loading preview mode.', err);
+      if (process.env.NODE_ENV === 'production') {
+        setOrderError(true);
+        return;
+      }
       
       let localProducts = [];
       const savedProducts = localStorage.getItem('demo_inventory_products');
@@ -456,9 +459,9 @@ export default function AdminDashboard() {
         qty: number, 
         imageUrl?: string | null,
         inventoryStock?: number | null,
-        customers: Record<string, number>
+        customers: Record<string, { customerName: string; quantity: number }>
       } 
-    } = {};
+    } = Object.create(null);
     
     pendingOrders.forEach((order) => {
       order.order_items.forEach((item) => {
@@ -486,8 +489,10 @@ export default function AdminDashboard() {
         productAggregation[groupKey].qty += item.quantity;
 
         const customerName = order.customer_name?.trim() || 'زبون غير معروف';
-        productAggregation[groupKey].customers[customerName] =
-          (productAggregation[groupKey].customers[customerName] || 0) + item.quantity;
+        const key = customerKey(order);
+        const customers = productAggregation[groupKey].customers;
+        customers[key] ??= { customerName, quantity: 0 };
+        customers[key].quantity += item.quantity;
       });
     });
 
@@ -498,7 +503,7 @@ export default function AdminDashboard() {
       imageUrl: productAggregation[key].imageUrl,
       inventoryStock: productAggregation[key].inventoryStock,
       customerBreakdown: Object.entries(productAggregation[key].customers)
-        .map(([customerName, quantity]) => ({ customerName, quantity }))
+        .map(([customerKey, detail]) => ({ customerKey, ...detail }))
         .sort((a, b) => b.quantity - a.quantity || a.customerName.localeCompare(b.customerName, 'ar')),
     }));
 
@@ -1200,6 +1205,7 @@ export default function AdminDashboard() {
         </div>
       </div>
 
+      {orderError && <button role="alert" onClick={fetchOrders}>تعذر تحميل الطلبات. حاول مجدداً</button>}
       {/* Layer 2: Customer Order Breakdown */}
       <div className="bg-white border border-slate-200 rounded-3xl p-6 space-y-5 shadow-sm">
         <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
@@ -1990,9 +1996,9 @@ export default function AdminDashboard() {
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {aggregatedItems.map((item, idx) => {
-                  const isChecked = !excludedAggregatedItems[item.productName];
+                  const isChecked = !excludedAggregatedItems[item.routeKey];
                   const selectedCustomersCount = item.customerBreakdown.filter(customer =>
-                    isBreakdownSelected(item.productName, customer.customerName)
+                    isBreakdownSelected(item.routeKey, customer.customerKey)
                   ).length;
 
                   return (
@@ -2005,7 +2011,7 @@ export default function AdminDashboard() {
                           <input
                             type="checkbox"
                             checked={isChecked}
-                            onChange={() => toggleAggregatedItem(item.productName)}
+                            onChange={() => toggleAggregatedItem(item.routeKey)}
                             className="w-4 h-4 rounded text-[#128C7E] focus:ring-[#128C7E] border-slate-350 cursor-pointer shrink-0"
                           />
                           {item.imageUrl ? (
@@ -2049,10 +2055,10 @@ export default function AdminDashboard() {
                         </summary>
                         <div className="mt-2 space-y-1.5">
                           {item.customerBreakdown.map((customer) => {
-                            const customerChecked = isBreakdownSelected(item.productName, customer.customerName);
+                            const customerChecked = isBreakdownSelected(item.routeKey, customer.customerKey);
                             return (
                               <label
-                                key={customer.customerName}
+                                key={customer.customerKey}
                                 className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-xs cursor-pointer transition-colors ${
                                   customerChecked
                                     ? 'bg-blue-50/70 border-blue-200 text-slate-700'
@@ -2063,7 +2069,7 @@ export default function AdminDashboard() {
                                   <input
                                     type="checkbox"
                                     checked={customerChecked}
-                                    onChange={() => toggleAggregatedBreakdown(item.productName, customer.customerName)}
+                                    onChange={() => toggleAggregatedBreakdown(item.routeKey, customer.customerKey)}
                                     className="w-4 h-4 rounded text-[#128C7E] focus:ring-[#128C7E] border-slate-350 cursor-pointer shrink-0"
                                   />
                                   <span className="font-semibold truncate">{customer.customerName}</span>
@@ -2852,7 +2858,7 @@ export default function AdminDashboard() {
           <div className="border-b-2 border-slate-900 pb-4 mb-6 text-center sm:text-right">
             <h1 className="text-2xl font-black text-slate-800">idelbi gida | إدلب غذائيات</h1>
             <p className="text-xs text-slate-500 font-bold mt-1">جدول تجميع الطلبيات الإجمالي اليومي للمستودع (المنتجات المحددة)</p>
-            <p className="text-[10px] text-slate-400 font-bold mt-1">تاريخ الطباعة: {new Date().toLocaleString('ar-EG', { dateStyle: 'long', timeStyle: 'short' })}</p>
+            <p className="text-[10px] text-slate-400 font-bold mt-1">تاريخ الطباعة: {new Date().toLocaleString('ar-EG', { timeZone: 'Europe/Istanbul', dateStyle: 'long', timeStyle: 'short' })}</p>
           </div>
 
           {/* Aggregated Table */}
@@ -2873,7 +2879,7 @@ export default function AdminDashboard() {
                     {item.selectedCustomerBreakdown.length > 0 && (
                       <div className="mt-1.5 space-y-0.5 text-[11px] font-bold text-slate-600">
                         {item.selectedCustomerBreakdown.map((customer) => (
-                          <div key={customer.customerName}>
+                          <div key={customer.customerKey}>
                             ↳ {customer.customerName}: {customer.quantity} علبة / صندوق
                           </div>
                         ))}
@@ -3198,7 +3204,7 @@ export default function AdminDashboard() {
           <div className="text-center border-b border-dashed border-black pb-2 mb-3">
             <h1 className="text-lg font-black uppercase tracking-wide">idelbi gida | إدلب غذائيات</h1>
             <p className="text-sm mt-0.5 font-bold">تجميع المستودع اليومي</p>
-            <p className="text-xs text-black">تاريخ الطباعة: <span className="font-mono">{new Date().toLocaleDateString('ar-EG', { dateStyle: 'short' })}</span></p>
+            <p className="text-xs text-black">تاريخ الطباعة: <span className="font-mono">{new Date().toLocaleDateString('ar-EG', { timeZone: 'Europe/Istanbul', dateStyle: 'short' })}</span></p>
             <p className="text-xs font-black mt-2 border border-black py-0.5 px-3 inline-block rounded">ورقة التجميع 80 مم</p>
           </div>
 
@@ -3220,7 +3226,7 @@ export default function AdminDashboard() {
                     {item.selectedCustomerBreakdown.length > 0 && (
                       <div className="mt-1 space-y-0.5 text-[10px] font-bold leading-snug">
                         {item.selectedCustomerBreakdown.map((customer) => (
-                          <div key={customer.customerName}>
+                          <div key={customer.customerKey}>
                             ↳ {customer.customerName}: {customer.quantity}
                           </div>
                         ))}

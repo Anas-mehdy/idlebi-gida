@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, use } from 'react';
-import { supabase } from '@/lib/supabase';
+import { adminFetch } from '@/lib/auth/adminFetch';
 import { ShoppingBag, Loader2, Calendar, User, Clock, CheckCircle2, Printer, ChevronRight, Store, Gift, Tag, Download } from 'lucide-react';
 import Link from 'next/link';
 import { jsPDF } from 'jspdf';
@@ -96,35 +96,9 @@ export default function PublicInvoicePage({ params }: { params: Promise<{ id: st
       setLoading(true);
       setError(null);
 
-      const isUrlConfigured = process.env.NEXT_PUBLIC_SUPABASE_URL && !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder');
-      if (!isUrlConfigured) {
-        throw new Error('قاعدة البيانات غير متصلة حالياً (بيئة تجريبية).');
-      }
-
-      const { data, error: fetchError } = await supabase
-        .from('orders')
-        .select(`
-          *,
-          order_items (
-            *,
-            product_name,
-            product_image,
-            products (
-              name,
-              image_url,
-              has_offer,
-              offer_title,
-              offer_type,
-              offer_end_date,
-              offer_max_quantity,
-              offer_used_quantity
-            )
-          )
-        `)
-        .eq('id', id)
-        .single();
-
-      if (fetchError) throw fetchError;
+      const res = await adminFetch('/api/store/invoice/' + encodeURIComponent(id));
+      if (!res.ok) throw new Error('الفاتورة غير متاحة لهذا الحساب');
+      const data = await res.json();
 
       if (!data) {
         throw new Error('الفاتورة المطلوبة غير موجودة.');

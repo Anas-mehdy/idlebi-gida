@@ -4,7 +4,7 @@ import { checkAdminAuth } from '@/lib/auth/adminAuth';
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = checkAdminAuth(request);
+    const auth = await checkAdminAuth(request);
     if (!auth.isAdmin) {
       return NextResponse.json({ error: auth.error }, { status: 401 });
     }

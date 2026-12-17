@@ -90,14 +90,14 @@ export default function AccessTokenPage({ params }: { params: Promise<{ token: s
           return;
         }
 
-        // Store backup pending or session token in localStorage to safeguard against Safari ITP
-        if (data.sessionToken) {
-          localStorage.setItem('customer_device_backup_token', data.sessionToken);
-          localStorage.removeItem('customer_pending_backup_token');
-        } else if (data.pendingToken) {
+        // New credentials stay in HttpOnly cookies. Retire legacy backups after migration.
+        try {
+          if (!data.alreadyApproved || data.customerId !== localStorage.getItem('cart_owner')) {
+            localStorage.removeItem('idelbi_cart');
+          }
           localStorage.removeItem('customer_device_backup_token');
-          localStorage.setItem('customer_pending_backup_token', data.pendingToken);
-        }
+          localStorage.removeItem('customer_pending_backup_token');
+        } catch { /* Cookies still work without storage. */ }
 
         if (data.alreadyApproved === true) {
           window.location.href = data.redirectTo || '/';
