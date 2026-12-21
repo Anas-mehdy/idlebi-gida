@@ -99,7 +99,8 @@ export async function POST(request: NextRequest) {
     const { data: orderData, error: orderError } = await supabaseAdmin
       .from('orders')
       .insert({
-        customer_id: auth.customerId,
+        // The authenticated sender does not decide the ledger account.
+        customer_id: null,
         customer_name: nameToSave,
         total_price: calculatedTotalPrice,
         status: 'pending'

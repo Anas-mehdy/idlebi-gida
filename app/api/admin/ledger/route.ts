@@ -69,14 +69,6 @@ export async function GET(request: NextRequest) {
     if (payError) throw payError;
     const payments = paymentsData || [];
 
-    // Map customers by ID and Name for fast matching
-    const customerById = new Map<string, any>();
-    const customerByName = new Map<string, any>();
-    customers.forEach(c => {
-      customerById.set(c.id, c);
-      customerByName.set(c.name.trim().toLowerCase(), c);
-    });
-
     // Track unassigned orders
     const unassignedOrders: any[] = [];
 
@@ -98,14 +90,7 @@ export async function GET(request: NextRequest) {
         ? Number(order.total_price)
         : rawTotal;
 
-      let matchedCustId = order.customer_id;
-      if (!matchedCustId && order.customer_name) {
-        const matched = customerByName.get(order.customer_name.trim().toLowerCase());
-        if (matched) {
-          matchedCustId = matched.id;
-        }
-      }
-
+      const matchedCustId = order.customer_id;
       if (matchedCustId && customerOrdersMap.has(matchedCustId)) {
         customerOrdersMap.get(matchedCustId)!.push(order);
       } else if (orderTotal > 0) {
@@ -119,7 +104,7 @@ export async function GET(request: NextRequest) {
       if (!custId && payment.order_id) {
         const ord = orders.find(o => o.id === payment.order_id);
         if (ord) {
-          custId = ord.customer_id || (ord.customer_name ? customerByName.get(ord.customer_name.trim().toLowerCase())?.id : null);
+          custId = ord.customer_id;
         }
       }
 

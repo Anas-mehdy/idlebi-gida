@@ -38,6 +38,7 @@ interface OrderItem {
 
 interface Order {
   id: string;
+  customer_id?: string | null;
   customer_name: string;
   total_price: number;
   status: 'pending' | 'delivered';
@@ -119,6 +120,7 @@ export default function AdminStatistics() {
         if (o.id === assignModalOrder.id) {
           return {
             ...o,
+            customer_id: selectedCust.id,
             customer_name: selectedCust.name
           };
         }
@@ -961,11 +963,7 @@ export default function AdminStatistics() {
                           const orderTotal = Number(order.total_price || 0);
                           if (orderTotal <= 0) return null;
 
-                          const isMatched = approvedCustomers.some(
-                            c => c.name.trim().toLowerCase() === order.customer_name.trim().toLowerCase()
-                          );
-
-                          if (!isMatched) {
+                          if (!order.customer_id) {
                             return (
                               <button
                                 type="button"
@@ -976,7 +974,7 @@ export default function AdminStatistics() {
                                   setAssignSearchQuery('');
                                 }}
                                 className="inline-flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold px-2.5 py-0.5 rounded-lg text-xs cursor-pointer shadow-2xs transition-all active:scale-95"
-                                title="هذا الاسم غير مسجل في قائمة الزبائن المعتمدين - اضغط لربطه بزَبون"
+                                title="اضغط لربط الفاتورة بحساب الزبون"
                               >
                                 <UserCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                 <span>غير مربوط بزَبون • اضغط للربط</span>
@@ -990,8 +988,7 @@ export default function AdminStatistics() {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setAssignModalOrder(order);
-                                const matched = approvedCustomers.find(c => c.name.trim().toLowerCase() === order.customer_name.trim().toLowerCase());
-                                setSelectedCustomerForAssign(matched ? matched.id : '');
+                                setSelectedCustomerForAssign(order.customer_id ?? '');
                                 setAssignSearchQuery('');
                               }}
                               className="inline-flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 font-bold px-2 py-0.5 rounded-md text-[10.5px] cursor-pointer transition-all"

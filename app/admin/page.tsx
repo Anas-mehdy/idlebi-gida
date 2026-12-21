@@ -98,6 +98,18 @@ export default function AdminDashboard() {
   const [excludedAggregatedItems, setExcludedAggregatedItems] = useState<Record<string, boolean>>({});
   const [selectedAggregatedBreakdowns, setSelectedAggregatedBreakdowns] = useState<Record<string, boolean>>({});
   const [aggregationExpanded, setAggregationExpanded] = useState(true);
+  useEffect(() => {
+    try {
+      setAggregationExpanded(localStorage.getItem('aggregation:collapsed') !== '1');
+    } catch { /* Keep the default if storage is unavailable. */ }
+  }, []);
+
+  function toggleAggregation() {
+    try {
+      localStorage.setItem('aggregation:collapsed', aggregationExpanded ? '1' : '0');
+    } catch { /* The toggle still works in memory. */ }
+    setAggregationExpanded(!aggregationExpanded);
+  }
 
   // States for adding custom products not in the store
   const [showCustomAddForm, setShowCustomAddForm] = useState<{[orderId: string]: boolean}>({});
@@ -1343,11 +1355,7 @@ export default function AdminDashboard() {
                               const orderTotal = Number(order.total_price || 0);
                               if (orderTotal <= 0) return null;
 
-                              const isMatched = approvedCustomers.some(
-                                c => c.name.trim().toLowerCase() === order.customer_name.trim().toLowerCase()
-                              );
-
-                              if (!isMatched) {
+                              if (!order.customer_id) {
                                 return (
                                   <button
                                     type="button"
@@ -1358,7 +1366,7 @@ export default function AdminDashboard() {
                                       setAssignSearchQuery('');
                                     }}
                                     className="inline-flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold px-2.5 py-0.5 rounded-lg text-xs cursor-pointer shadow-2xs transition-all active:scale-95"
-                                    title="هذا الاسم غير مسجل في قائمة الزبائن المعتمدين - اضغط لربطه بزَبون"
+                                    title="اضغط لربط الفاتورة بحساب الزبون"
                                   >
                                     <UserCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                     <span>غير مربوط بزَبون • اضغط للربط</span>
@@ -1372,8 +1380,7 @@ export default function AdminDashboard() {
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setAssignModalOrder(order);
-                                    const matched = approvedCustomers.find(c => c.name.trim().toLowerCase() === order.customer_name.trim().toLowerCase());
-                                    setSelectedCustomerForAssign(matched ? matched.id : '');
+                                    setSelectedCustomerForAssign(order.customer_id ?? '');
                                     setAssignSearchQuery('');
                                   }}
                                   className="inline-flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 font-bold px-2 py-0.5 rounded-md text-[10.5px] cursor-pointer transition-all"
@@ -1930,7 +1937,9 @@ export default function AdminDashboard() {
           <div className="flex items-center gap-3">
             {/* Collapse/Expand Arrow Button */}
             <button
-              onClick={() => setAggregationExpanded(!aggregationExpanded)}
+              onClick={toggleAggregation}
+              aria-expanded={aggregationExpanded}
+              aria-label={aggregationExpanded ? 'طي تجميع الطلبيات' : 'فتح تجميع الطلبيات'}
               className="p-1 rounded-lg text-slate-500 hover:bg-slate-200 active:scale-95 transition-all cursor-pointer flex items-center justify-center shrink-0 border border-slate-200"
               title={aggregationExpanded ? "إغلاق التفاصيل" : "عرض التفاصيل"}
             >
@@ -2241,11 +2250,7 @@ export default function AdminDashboard() {
                               const orderTotal = Number(order.total_price || 0);
                               if (orderTotal <= 0) return null;
 
-                              const isMatched = approvedCustomers.some(
-                                c => c.name.trim().toLowerCase() === order.customer_name.trim().toLowerCase()
-                              );
-
-                              if (!isMatched) {
+                              if (!order.customer_id) {
                                 return (
                                   <button
                                     type="button"
@@ -2256,7 +2261,7 @@ export default function AdminDashboard() {
                                       setAssignSearchQuery('');
                                     }}
                                     className="inline-flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold px-2.5 py-0.5 rounded-lg text-xs cursor-pointer shadow-2xs transition-all active:scale-95"
-                                    title="هذا الاسم غير مسجل في قائمة الزبائن المعتمدين - اضغط لربطه بزَبون"
+                                    title="اضغط لربط الفاتورة بحساب الزبون"
                                   >
                                     <UserCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                     <span>غير مربوط بزَبون • اضغط للربط</span>
@@ -2270,8 +2275,7 @@ export default function AdminDashboard() {
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setAssignModalOrder(order);
-                                    const matched = approvedCustomers.find(c => c.name.trim().toLowerCase() === order.customer_name.trim().toLowerCase());
-                                    setSelectedCustomerForAssign(matched ? matched.id : '');
+                                    setSelectedCustomerForAssign(order.customer_id ?? '');
                                     setAssignSearchQuery('');
                                   }}
                                   className="inline-flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 font-bold px-2 py-0.5 rounded-md text-[10.5px] cursor-pointer transition-all"
