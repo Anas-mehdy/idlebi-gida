@@ -7,7 +7,8 @@ export default function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Old links shared from production aliases need the official site's cookies.
-  if (['idlebi-gida.vercel.app', 'idelbigida.work'].includes(request.nextUrl.hostname) &&
+  const host = request.headers.get('host')?.split(':')[0].toLowerCase() || request.nextUrl.hostname;
+  if (['idlebi-gida.vercel.app', 'idelbigida.work'].includes(host) &&
       /^\/(access|statement|invoice)\//.test(pathname)) {
     const target = new URL(customerOrigin);
     target.pathname = pathname;
