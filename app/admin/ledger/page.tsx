@@ -1,4 +1,5 @@
 'use client';
+import { customerLink } from '@/lib/customerLinks';
 import { adminFetch } from '@/lib/auth/adminFetch';
 
 import React, { useState, useEffect } from 'react';
@@ -143,8 +144,6 @@ export default function AdminLedgerPage() {
 
     const mockCustSummaries: CustomerSummary[] = localCustList.map((c: any, idx: number) => {
       const token = c.statement_token || c.id;
-      const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-
       const mockOrders: Order[] = [
         {
           id: `m-ord-${c.id}-1`,
@@ -180,7 +179,7 @@ export default function AdminLedgerPage() {
         name: c.name,
         show_prices: c.show_prices ?? true,
         statement_token: token,
-        statement_url: `${origin}/statement/${token}`,
+        statement_url: customerLink('statement', token),
         created_at: c.created_at || new Date().toISOString(),
         total_invoices_count: mockOrders.length,
         unpaid_count: 0,
@@ -215,7 +214,7 @@ export default function AdminLedgerPage() {
   }, []);
 
   const handleCopyStatementLink = (url: string, tokenId: string) => {
-    const fullUrl = typeof window !== 'undefined' ? `${window.location.origin}/statement/${tokenId}` : url;
+    const fullUrl = customerLink('statement', tokenId);
     navigator.clipboard.writeText(fullUrl);
     setCopiedToken(tokenId);
     setTimeout(() => setCopiedToken(null), 2500);

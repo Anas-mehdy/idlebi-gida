@@ -11,8 +11,12 @@ export default function AccessTokenPage({ params }: { params: Promise<{ token: s
   const [errorTitle, setErrorTitle] = useState('رابط الدخول غير صالح');
   const [httpStatus, setHttpStatus] = useState<number | null>(null);
 
+  const [confirm, setConfirm] = useState(false);
+  const [requestApproval, setRequestApproval] = useState(false);
   useEffect(() => {
+    let cancelled = false;
     async function verifyAndRegister() {
+      if (cancelled) return;
       try {
         setLoading(true);
         setErrorMsg('');
@@ -37,14 +41,17 @@ export default function AccessTokenPage({ params }: { params: Promise<{ token: s
         const tz = typeof Intl !== 'undefined' ? (Intl.DateTimeFormat().resolvedOptions().timeZone || '') : '';
         const fingerprint = `${screenInfo}|${lang}|${tz}|${os}`;
 
-        const backupToken = typeof window !== 'undefined' ? localStorage.getItem('customer_device_backup_token') : null;
-        const backupPendingToken = typeof window !== 'undefined' ? localStorage.getItem('customer_pending_backup_token') : null;
+        let backupToken = null, backupPendingToken = null;
+        try {
+          backupToken = localStorage.getItem('customer_device_backup_token');
+          backupPendingToken = localStorage.getItem('customer_pending_backup_token');
+        } catch { /* Use HttpOnly cookies. */ }
 
         const res = await fetch('/api/access/verify-link', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ 
-            token,
+            token, requestApproval,
             deviceName: `${os} - ${browser}`,
             browser,
             os,
@@ -54,6 +61,7 @@ export default function AccessTokenPage({ params }: { params: Promise<{ token: s
           })
         });
 
+        if (cancelled) return;
         setHttpStatus(res.status);
 
         const responseText = await res.text();
@@ -70,7 +78,12 @@ export default function AccessTokenPage({ params }: { params: Promise<{ token: s
           return;
         }
 
+        if (data.status === 'confirmation_required') {
+          setConfirm(true);
+          return;
+        }
         if (!res.ok || !data.success) {
+          if (data.redirectTo) { window.location.replace(data.redirectTo); return; }
           if (res.status === 404) {
             setErrorTitle('رابط غير موجود');
             setErrorMsg(data.error || 'رابط الدخول الخاص غير موجود، يرجى التأكد من الرمز المستعمل.');
@@ -111,12 +124,27 @@ export default function AccessTokenPage({ params }: { params: Promise<{ token: s
         setErrorTitle('خطأ في الاتصال');
         setErrorMsg(err.message || 'تعذر الاتصال بالمخدم للتحقق من الرابط.');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
-    verifyAndRegister();
-  }, [token]);
+    // Serialize in-flight requests across tabs so the second one sees the cookie.
+    if (navigator.locks) void navigator.locks.request('idlebi-registration', verifyAndRegister);
+    else void verifyAndRegister();
+    return () => { cancelled = true; };
+  }, [token, requestApproval]);
+
+  if (confirm && !loading) return (
+    <main className="min-h-screen grid place-items-center bg-slate-50 p-4" dir="rtl">
+      <section className="w-full max-w-sm space-y-4 rounded-3xl bg-white p-6 text-center shadow-sm">
+        <ShieldCheck className="mx-auto h-10 w-10 text-teal-700" />
+        <h1 className="font-black text-lg">هل تريد اعتماد هذا المتصفح؟</h1>
+        <p className="text-sm leading-7 text-slate-600">إذا سبق اعتمادك، افتح الرابط في المتصفح نفسه خارج واتساب، وتأكد أنك لا تستخدم التصفح الخفي. لا ترسل طلباً آخر إلا إذا كنت تريد اعتماد متصفح جديد.</p>
+        <button className="w-full rounded-xl bg-teal-700 p-3 font-bold text-white"
+          onClick={() => { setConfirm(false); setLoading(true); setRequestApproval(true); }}>طلب اعتماد هذا المتصفح</button>
+      </section>
+    </main>
+  );
 
   if (loading) {
     return (
@@ -126,7 +154,7 @@ export default function AccessTokenPage({ params }: { params: Promise<{ token: s
             <Loader2 className="w-8 h-8 animate-spin" />
           </div>
           <div className="space-y-1">
-            <h2 className="text-base font-black text-slate-800">جاري التحقق وتسجيل الجهاز...</h2>
+            <h2 className="text-base font-black text-slate-800">جارٍ التحقق من الرابط والجهاز…</h2>
             <p className="text-xs text-slate-400">يرجى الانتظار لحظة واحدة</p>
           </div>
         </div>

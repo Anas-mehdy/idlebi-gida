@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { checkAdminAuth } from '@/lib/auth/adminAuth';
 import { verifyCustomerSession } from '@/lib/auth/customerSession';
-import { isOfferActive } from '@/lib/offerHelpers';
+
 
 export async function GET(
   request: NextRequest,
@@ -17,17 +17,23 @@ export async function GET(
 
     const admin = (await checkAdminAuth(request)).isAdmin;
     const auth = admin ? null : await verifyCustomerSession(request);
-    if (!admin && (!auth?.isAllowed || !auth.showPrices || !auth.customerId)) {
-      return NextResponse.json({ error: 'غير مصرح' }, { status: 403 });
+    if (!admin && (!auth?.isAllowed || !auth.customerId)) {
+      const error = auth?.status === 'pending' ? 'جهازك بانتظار الموافقة. أكمل الاعتماد ثم أعد المحاولة.'
+        : auth?.status === 'blocked' || auth?.status === 'suspended' ? 'الوصول موقوف. تواصل مع الإدارة.'
+        : 'افتح رابط دخول المتجر الخاص بك في هذا المتصفح أولاً، ثم ارجع إلى الكشف. إذا كنت داخل واتساب، افتح الرابط في متصفحك المعتمد.';
+      return NextResponse.json({ error, pending: auth?.status === 'pending' }, { status: 403 });
     }
     const { data: customer, error } = await supabaseAdmin.from('customers')
       .select('id, name, statement_token').eq('statement_token', token).maybeSingle();
-    if (error || !customer || (!admin && customer.id !== auth?.customerId)) {
+    if (error) throw error;
+    if (!customer || (!admin && customer.id !== auth?.customerId)) {
       return NextResponse.json({ error: 'كشف الحساب غير متاح' }, { status: 404 });
     }
 
     // 2. Fetch all orders for this customer
-    const { data: ordersData, error: ordersError } = await supabaseAdmin
+    // Never expose automatically quoted prices through a newly placed order.
+    const settledOnly = !admin && !auth?.showPrices;
+    let ordersQuery = supabaseAdmin
       .from('orders')
       .select(`
         id,
@@ -45,19 +51,12 @@ export async function GET(
           product_name,
           product_image,
           applied_offer,
-          products (
-            name,
-            image_url,
-            has_offer,
-            offer_title,
-            offer_type,
-            offer_end_date,
-            offer_max_quantity,
-            offer_used_quantity
-          )
+          products (name, image_url)
         )
       `)
-      .eq('customer_id', customer.id)
+      .eq('customer_id', customer.id);
+    if (settledOnly) ordersQuery = ordersQuery.eq('status', 'delivered');
+    const { data: ordersData, error: ordersError } = await ordersQuery
       .order('created_at', { ascending: false });
 
     if (ordersError) throw ordersError;
@@ -110,7 +109,7 @@ export async function GET(
         status: order.status,
         total_price: effectiveOrderTotal,
         order_items: (order.order_items || []).map((item: any) => {
-          const effectiveOffer = item.applied_offer || (item.products && isOfferActive(item.products) ? item.products.offer_title : null);
+          const effectiveOffer = item.applied_offer || null;
           return {
             id: item.id,
             product_name: item.product_name || item.products?.name || 'منتج',
@@ -132,9 +131,9 @@ export async function GET(
       customer: {
         id: customer.id,
         name: customer.name,
-        show_prices: true,
-        statement_token: customer.statement_token
+        show_prices: !settledOnly
       },
+      deliveredOnly: settledOnly,
       summary: {
         total_invoices_amount: totalInvoicesAmount,
         total_paid_amount: totalPaidAmount,
@@ -149,7 +148,7 @@ export async function GET(
         note: p.note || null,
         created_at: p.created_at
       }))
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err: any) {
     console.error('Error loading customer statement API:', err);
     return NextResponse.json({ error: 'حدث خطأ أثناء جلب كشف الحساب' }, { status: 500 });

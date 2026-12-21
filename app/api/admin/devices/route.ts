@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
     let query = supabaseAdmin
       .from('customer_devices')
       .select(`
-        *,
+        id, customer_id, status, device_name, browser, operating_system, first_ip, first_seen_at, last_seen_at, approved_at,
         customers!inner (
           id,
           name,
@@ -95,12 +95,13 @@ export async function POST(request: NextRequest) {
 
       // 2. Check approved devices count vs max_devices limit
       if (device.status !== 'approved') {
-        const { count: approvedCount } = await supabaseAdmin
+        const { count: approvedCount, error: countError } = await supabaseAdmin
           .from('customer_devices')
           .select('id', { count: 'exact', head: true })
           .eq('customer_id', device.customer_id)
           .eq('status', 'approved');
 
+        if (countError || approvedCount == null) throw new Error("Could not verify device limit");
         const maxDevices = (device.customers as any)?.max_devices || 2;
         if ((approvedCount || 0) >= maxDevices) {
           return NextResponse.json({

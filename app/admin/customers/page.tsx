@@ -1,7 +1,7 @@
 'use client';
 import { adminFetch } from '@/lib/auth/adminFetch';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import Link from 'next/link';
 import { 
@@ -37,6 +37,9 @@ export default function AdminCustomers() {
   const [custAccessUrl, setCustAccessUrl] = useState<string | null>(null);
   const [modalMaxDevices, setModalMaxDevices] = useState(2);
   const [copiedLink, setCopiedLink] = useState(false);
+  const modalVersion = useRef(0);
+  const [linkState, setLinkState] = useState<'new'|'inactive'|'active'|'legacy'|'loading'|'error'>('loading');
+  const [visibility, setVisibility] = useState('all');
   const [actionMsg, setActionMsg] = useState('');
 
   const fetchCustomers = async () => {
@@ -129,7 +132,7 @@ export default function AdminCustomers() {
   };
 
   const handleToggleShowPrices = async (customer: Customer) => {
-    const newStatus = !(customer.show_prices ?? true);
+    const newStatus = customer.show_prices !== true;
     setIsUpdating(true);
 
     try {
@@ -156,6 +159,9 @@ export default function AdminCustomers() {
   };
 
   const handleOpenLinkModal = async (customer: Customer) => {
+    const version = ++modalVersion.current;
+    setLinkState('loading');
+    setCopiedLink(false);
     setActiveModalCust(customer);
     setCustAccessUrl(null);
     setActionMsg('');
@@ -164,21 +170,19 @@ export default function AdminCustomers() {
     try {
       const res = await adminFetch(`/api/admin/customers/access-link?customerId=${customer.id}`);
       const data = await res.json();
-      if (res.ok) {
-        setModalMaxDevices(data.maxDevices ?? 2);
-        if (data.accessUrl) {
-          setCustAccessUrl(data.accessUrl);
-        } else {
-          setActionMsg(data.hasLink ? 'الرابط القديم نشط ولا يمكن استرجاع نصه. إصدار رابط جديد يلغي السابق.' : 'لا يوجد رابط نشط. استخدم زر توليد الرابط أدناه.');
-        }
-      }
-    } catch (err) {
-      console.error(err);
+      if (version !== modalVersion.current) return;
+      if (!res.ok || !data.linkState) throw new Error();
+      setModalMaxDevices(data.maxDevices ?? 2);
+      setLinkState(data.linkState);
+      setCustAccessUrl(data.accessUrl ?? null);
+    } catch {
+      if (version === modalVersion.current) setLinkState('error');
     }
   };
 
   const handleGenerateLink = async () => {
     if (!activeModalCust) return;
+    const version = modalVersion.current;
     setIsUpdating(true);
     setActionMsg('');
 
@@ -187,13 +191,17 @@ export default function AdminCustomers() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          customerId: activeModalCust.id
+          customerId: activeModalCust.id,
+          action: linkState === 'active' || linkState === 'legacy' ? 'rotate' : 'create'
         })
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'فشل التوليد');
 
+      if (version !== modalVersion.current) return;
+      setLinkState('active');
+      setCopiedLink(false);
       setCustAccessUrl(data.accessUrl);
       setActionMsg('تم إنشاء رابط الدخول الخاص وتحديث البيانات بنجاح!');
       fetchCustomers();
@@ -207,6 +215,7 @@ export default function AdminCustomers() {
 
   const handleSaveMaxDevices = async () => {
     if (!activeModalCust) return;
+    const version = modalVersion.current;
     setIsUpdating(true);
 
     try {
@@ -223,6 +232,7 @@ export default function AdminCustomers() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'فشل التحديث');
 
+      if (version !== modalVersion.current) return;
       setActionMsg('تم تحديث الحد الأقصى للأجهزة بنجاح!');
       fetchCustomers();
     } catch (err: any) {
@@ -232,9 +242,10 @@ export default function AdminCustomers() {
     }
   };
 
-  const handleCopyLink = () => {
+  const handleCopyLink = async () => {
     if (!custAccessUrl) return;
-    navigator.clipboard.writeText(custAccessUrl);
+    try { await navigator.clipboard.writeText(custAccessUrl); }
+    catch { window.prompt('انسخ الرابط يدوياً', custAccessUrl); return; }
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2000);
   };
@@ -292,9 +303,15 @@ export default function AdminCustomers() {
     }
   };
 
-  const filteredCustomers = customers.filter(c => 
-    c.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const matching = customers.filter(c => c.name.toLowerCase().includes(searchQuery.trim().toLowerCase()));
+  const visible = matching.filter(c => c.show_prices === true).length;
+  const tabs = [
+    { id: 'all', label: 'الكل', count: matching.length },
+    { id: 'hidden', label: 'الأسعار مخفية', count: matching.length - visible },
+    { id: 'visible', label: 'الأسعار ظاهرة', count: visible },
+  ];
+  const filteredCustomers = matching.filter(c => visibility === 'all' ||
+    (c.show_prices === true) === (visibility === 'visible'));
 
   return (
     <div className="space-y-6 dir-rtl font-sans text-right">
@@ -373,6 +390,13 @@ export default function AdminCustomers() {
             </div>
           </div>
 
+          <div className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 text-[11px] sm:text-sm" role="group" aria-label="تصفية حسب ظهور الأسعار">
+            {tabs.map(t => <button key={t.id} type="button" aria-pressed={visibility === t.id}
+              onClick={() => setVisibility(t.id)}
+              className={`min-h-11 rounded-xl px-1 font-bold ${visibility === t.id ? 'bg-white shadow-sm' : ''} ${t.id === 'hidden' ? 'text-amber-800' : t.id === 'visible' ? 'text-emerald-800' : 'text-slate-800'}`}>
+              {t.label} ({t.count})
+            </button>)}
+          </div>
           {loading ? (
             <div className="py-12 text-center text-slate-400 flex flex-col items-center justify-center gap-3">
               <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
@@ -381,7 +405,7 @@ export default function AdminCustomers() {
           ) : filteredCustomers.length > 0 ? (
             <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto pr-1">
               {filteredCustomers.map((cust) => {
-                const showPrices = cust.show_prices ?? true;
+                const showPrices = cust.show_prices === true;
 
                 return (
                   <div key={cust.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -506,14 +530,14 @@ export default function AdminCustomers() {
       {/* Access Link & PIN Modal */}
       {activeModalCust && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-slate-200 space-y-5 text-right">
+          <div className="bg-white rounded-3xl p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl border border-slate-200 space-y-5 text-right">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-emerald-600" />
                 <h3 className="text-sm font-bold text-slate-800">إدارة اعتماد: {activeModalCust.name}</h3>
               </div>
               <button 
-                onClick={() => setActiveModalCust(null)}
+                disabled={isUpdating} onClick={() => { modalVersion.current++; setActiveModalCust(null); }}
                 className="p-1 text-slate-400 hover:bg-slate-100 rounded-lg"
               >
                 <X className="w-5 h-5" />
@@ -555,7 +579,7 @@ export default function AdminCustomers() {
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
                       <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                      <span>رابط الدخول الدائم للزبون:</span>
+                      <span>رابط الدخول النشط</span>
                     </span>
                     <span className="text-[10px] text-slate-400 bg-slate-800 px-2 py-0.5 rounded-md font-mono">
                       جاهز ومستقر
@@ -574,29 +598,29 @@ export default function AdminCustomers() {
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed text-right">
-                    هذا الرابط دائم وخاص بهذا الزبون، يمكنك نسخه وإرساله له عبر واتساب في أي وقت دون أن ينتهي.
+                    أرسل الرابط لهذا الزبون فقط. يحتاج كل متصفح جديد إلى موافقة مستقلة.
                   </p>
                 </div>
               ) : (
-                <div className="py-4 text-center text-slate-400 flex items-center justify-center gap-2 text-xs">
-                  <span>{actionMsg ? 'يمكنك إصدار رابط جديد' : 'جاري التحقق من الرابط...'}</span>
-                </div>
+                <p role="status" className="text-xs leading-6 text-slate-700">
+                  {linkState === 'loading' && 'جارٍ التحقق من الرابط…'}
+                  {linkState === 'error' && 'تعذّر التحقق من الرابط. أعد المحاولة قبل إصدار أي رابط.'}
+                  {linkState === 'legacy' && 'الرابط القديم نشط ولا يمكن استرجاع نصه. إصدار بديل يلغي الرابط السابق.'}
+                  {linkState === 'new' && 'لم يُنشأ رابط دخول لهذا الزبون بعد.'}
+                  {linkState === 'inactive' && 'الرابط السابق ملغى أو منتهي الصلاحية.'}
+                </p>
               )}
-
-              {/* Optional: Regenerate Link (Emergency revocation only) */}
-              <div className="pt-2 border-t border-slate-100">
-                <button
-                  onClick={() => {
-                    const confirmRegen = window.confirm('تحذير: هل أنت متأكد من إلغاء الرابط الحالي وإصدار رابط جديد؟ الرابط القديم سيتوقف عن العمل عند الزبون.');
-                    if (confirmRegen) handleGenerateLink();
-                  }}
-                  disabled={isUpdating}
-                  className="w-full bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 hover:border-rose-200 font-bold py-2 rounded-xl text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>إلغاء الرابط الحالي وتوليد رابط جديد (فقط في حال تسريب الرابط القديم)</span>
-                </button>
-              </div>
+              {linkState === 'error' && <button onClick={() => handleOpenLinkModal(activeModalCust)}>إعادة المحاولة</button>}
+              {(linkState === 'active' || linkState === 'legacy') &&
+                <button type="button" disabled={isUpdating} className="w-full rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-800"
+                  onClick={() => { if (window.confirm('سيُلغى رابط الدخول الحالي. هل تريد إصدار بديل؟')) void handleGenerateLink(); }}>
+                  إلغاء الرابط الحالي وإصدار بديل
+                </button>}
+              {(linkState === 'new' || linkState === 'inactive') &&
+                <button type="button" disabled={isUpdating} onClick={handleGenerateLink}
+                  className="w-full min-h-11 rounded-xl bg-teal-700 p-3 text-sm font-bold text-white">
+                  {linkState === 'new' ? 'إنشاء رابط الدخول' : 'إصدار رابط جديد'}
+                </button>}
             </div>
           </div>
         </div>

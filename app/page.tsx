@@ -94,8 +94,11 @@ export default function CatalogPage() {
         setLoading(true);
         
         // Pass backup tokens in headers for iOS Safari ITP resilience
-        const backupToken = typeof window !== 'undefined' ? localStorage.getItem('customer_device_backup_token') : null;
-        const backupPending = typeof window !== 'undefined' ? localStorage.getItem('customer_pending_backup_token') : null;
+        let backupToken = null, backupPending = null;
+        try {
+          backupToken = localStorage.getItem('customer_device_backup_token');
+          backupPending = localStorage.getItem('customer_pending_backup_token');
+        } catch { /* Keep using the HttpOnly session. */ }
         const headers: Record<string, string> = {};
         if (backupToken) {
           headers['x-customer-device-token'] = backupToken;

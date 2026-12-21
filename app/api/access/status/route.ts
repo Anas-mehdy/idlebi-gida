@@ -79,7 +79,7 @@ export async function GET(request: NextRequest) {
       if (currentStatus === 'pending') {
         return NextResponse.json({
           approved: false,
-          status: 'pending'
+          status: 'pending', requestCode: deviceData.id.slice(0,8).toUpperCase()
         });
       }
 

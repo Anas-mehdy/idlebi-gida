@@ -7,7 +7,7 @@ import { stripTypeScriptTypes } from 'node:module';
 const source = readFileSync(new URL('../app/api/access/verify-link/route.ts',import.meta.url),'utf8');
 const code = stripTypeScriptTypes(source.replace(/^import .*$/gm,'').replace('export async','async'));
 const response = {json: (data,opts) => ({...data,code:opts?.status ?? 200,cookies:{set(){},delete(){}}})};
-async function check({status='active',session, pending, expired=false, suspended=false, revoked=false, linkExpired=false}={}) {
+async function check({status='active',session, pending, expired=false, suspended=false, revoked=false, linkExpired=false, requestApproval=true, cookies=true}={}) {
   const customer = {id:'a',status:suspended?'suspended':'active'};
   const db = {rpc:()=>({data:true}),from(table) {
     const eq = {};
@@ -25,10 +25,14 @@ async function check({status='active',session, pending, expired=false, suspended
     };
   }};
   const post = Function('NextResponse','supabaseAdmin','hashToken','generateRandomToken',code+';return POST')(response,db,v=>v,()=> 'fresh');
-  return post({headers:new Map(),cookies:new Map(),json:async()=>({
-    token:'link',backupToken:session,backupPendingToken:pending && 'link.nonce',fingerprint:'same',browser:'same',os:'same'
+  return post({headers:new Map(),cookies:new Map(cookies ? [['registration_intent',{value:'fresh'}]] : []),json:async()=>({
+    token:'link',requestApproval,backupToken:session,backupPendingToken:pending && 'link.nonce',fingerprint:'same',browser:'same',os:'same'
   })});
 }
+test('opening a link alone never requests approval and missing cookies fail closed',async()=>{
+  assert.equal((await check({requestApproval:false})).status,'confirmation_required');
+  assert.equal((await check({cookies:false})).code,400);
+});
 test('fresh browser requires approval', async()=>assert.equal((await check()).status,'pending'));
 test('valid matching session resumes', async()=>assert.equal((await check({session:'a'})).alreadyApproved,true));
 test('different customer and expired sessions require approval',async()=>{

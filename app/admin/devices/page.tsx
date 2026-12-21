@@ -89,6 +89,7 @@ export default function AdminDevicesPage() {
   const filteredDevices = devices.filter((d) => 
     d.customers.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (d.device_name && d.device_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    d.id.slice(0,8).toLowerCase().includes(searchQuery.trim().toLowerCase()) ||
     (d.browser && d.browser.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
@@ -150,7 +151,7 @@ export default function AdminDevicesPage() {
           <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="ابحث عن اسم زبون أو متصفح..."
+            placeholder="اسم الزبون أو المتصفح أو رقم الطلب"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full bg-slate-50 border border-slate-200 outline-none rounded-xl pr-9 pl-4 py-2 text-xs text-slate-800 focus:bg-white focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-all"
@@ -179,6 +180,11 @@ export default function AdminDevicesPage() {
                   isPending ? 'border-amber-300 ring-2 ring-amber-500/10' : 'border-slate-200'
                 }`}
               >
+                  {isPending && <p className="text-xs text-amber-900">
+                    رقم الطلب <strong dir="ltr" className="font-mono select-all">{device.id.slice(0,8).toUpperCase()}</strong>
+                    {' · '}{new Date(device.first_seen_at).toLocaleString('ar-EG', {timeZone:'Europe/Istanbul', dateStyle:'short', timeStyle:'short'})}
+                    <span className="block mt-1">طابق الرقم مع الزبون قبل الاعتماد.</span>
+                  </p>}
                 {/* Header Info */}
                 <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
                   <div>
