@@ -1,9 +1,8 @@
+import { customerLink } from '@/lib/customerLinks';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { checkAdminAuth } from '@/lib/auth/adminAuth';
 import { hashToken, hashPin, generateCustomerPermanentToken } from '@/lib/auth/crypto';
-
-const CUSTOMER_ACCESS_ORIGIN = (process.env.CUSTOMER_ACCESS_ORIGIN || 'https://www.idelbigida.work').replace(/\/+$/, '');
 
 export async function GET(request: NextRequest) {
   const auth = await checkAdminAuth(request);
@@ -40,7 +39,8 @@ export async function GET(request: NextRequest) {
       .find(value => hashToken(value) === latest.token_hash) : null;
     return NextResponse.json({
       hasLink: !!active,
-      accessUrl: token ? `${CUSTOMER_ACCESS_ORIGIN}/access/${token}` : null,
+      linkState: active ? (token ? 'active' : 'legacy') : (latest ? 'inactive' : 'new'),
+      accessUrl: token ? customerLink('access', token) : null,
       lastUsedAt: latest?.last_used_at ?? null,
       hasPin: Boolean(customerData?.pin_hash),
       maxDevices: customerData?.max_devices ?? 2,
@@ -87,6 +87,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, message: 'تم تحديث الحد الأقصى للأجهزة' });
     }
 
+    if (action !== 'create' && action !== 'rotate') {
+      return NextResponse.json({ error: 'حدّث الصفحة وحدّد إجراء الرابط' }, { status: 400 });
+    }
+    if (action === 'create') {
+      const { data, error } = await supabaseAdmin.from('customer_access_links')
+        .select('expires_at').eq('customer_id',customerId).eq('status','active').is('revoked_at', null);
+      if (error) throw error;
+      if (data?.some(link => !link.expires_at || Date.parse(link.expires_at) > Date.now())) {
+        return NextResponse.json({ error: 'يوجد رابط نشط. أعد فتح نافذة الرابط لنسخه.' }, { status: 409 });
+      }
+    }
     const linkId = crypto.randomUUID();
     const rawToken = generateCustomerPermanentToken(customerId + ':' + linkId);
     const { error: insertError } = await supabaseAdmin.rpc('rotate_customer_link', {
@@ -104,12 +115,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Construct full shareable URL using the customer-facing custom domain
-    const accessUrl = `${CUSTOMER_ACCESS_ORIGIN}/access/${rawToken}`;
+    const accessUrl = customerLink('access', rawToken);
 
     return NextResponse.json({
       success: true,
       accessUrl,
-      rawToken,
       message: 'تم إنشاء رابط الدخول الخاص بنجاح'
     });
   } catch (err: any) {

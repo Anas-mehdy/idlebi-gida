@@ -1,4 +1,5 @@
 'use client';
+import { customerLink } from '@/lib/customerLinks';
 import { adminFetch } from '@/lib/auth/adminFetch';
 
 import React, { useState, useEffect } from 'react';
@@ -311,7 +312,7 @@ export default function AdminStatistics() {
       alert('يرجى تسعير الفاتورة أولاً قبل نسخ الرابط.');
       return;
     }
-    const invoiceUrl = `${window.location.origin}/invoice/${orderId}`;
+    const invoiceUrl = customerLink('invoice', orderId);
     navigator.clipboard.writeText(invoiceUrl);
     alert('تم نسخ رابط الفاتورة المباشر إلى الحافظة بنجاح!');
   };

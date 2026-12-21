@@ -10,21 +10,24 @@ function StatusContent() {
   const router = useRouter();
   const reason = searchParams.get('reason') || 'unauthorized';
 
+  const [requestCode, setRequestCode] = useState('');
+  const inFlight = React.useRef(false);
   const [checking, setChecking] = useState(false);
   const [autoApproved, setAutoApproved] = useState(false);
 
   // Function to re-check if device has been approved by admin
   const checkStatusNow = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setChecking(true);
     try {
-      const backupToken = typeof window !== 'undefined' ? localStorage.getItem('customer_device_backup_token') : null;
-      const backupPending = typeof window !== 'undefined' ? localStorage.getItem('customer_pending_backup_token') : null;
-
       const headers: Record<string, string> = {};
-      if (backupToken) headers['x-customer-device-token'] = backupToken;
-      if (backupPending) headers['x-customer-pending-token'] = backupPending;
-
-      const res = await fetch('/api/access/status', { headers });
+      try {
+        const old = localStorage.getItem('customer_device_backup_token');
+        if (old) headers['x-customer-device-token'] = old;
+      } catch { /* cookies only */ }
+      const check = () => fetch('/api/access/status', { headers, cache: 'no-store' });
+      const res = await (navigator.locks ? navigator.locks.request('idlebi-registration', check) : check());
       const text = await res.text();
       let data: any = null;
       try {
@@ -33,6 +36,7 @@ function StatusContent() {
         console.error('Error parsing device status JSON:', e);
       }
 
+      if (data?.requestCode) setRequestCode(data.requestCode);
       if (data && data.approved === true) {
         try {
           localStorage.removeItem('customer_device_backup_token');
@@ -48,6 +52,7 @@ function StatusContent() {
     } catch (err) {
       console.log('Device check failed or pending.', err);
     } finally {
+      inFlight.current = false;
       setChecking(false);
     }
   };
@@ -55,6 +60,7 @@ function StatusContent() {
   // Poll status every 10 seconds if pending or limit_reached
   useEffect(() => {
     if (reason === 'pending' || reason === 'limit_reached') {
+      void checkStatusNow();
       const interval = setInterval(() => {
         checkStatusNow();
       }, 10000);
@@ -76,6 +82,10 @@ function StatusContent() {
 
   return (
     <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xl text-center space-y-6 max-w-md w-full">
+      {requestCode && <p className="rounded-xl bg-teal-50 p-3 text-sm text-teal-900">
+        رقم طلبك <strong dir="ltr" className="font-mono">{requestCode}</strong> · طابقه مع الإدارة وابقَ في هذا المتصفح.
+      </p>}
+      {reason === 'revoked' && <p>أُلغي الرابط أو الاعتماد. تواصل مع الإدارة للحصول على رابط صالح.</p>}
       {reason === 'pending' && (
         <>
           <div className="w-16 h-16 bg-amber-50 border border-amber-200/70 rounded-3xl text-amber-600 flex items-center justify-center mx-auto shadow-sm">

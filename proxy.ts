@@ -1,8 +1,19 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
+import { customerOrigin } from '@/lib/customerLinks';
+
 export default function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // Old links shared from production aliases need the official site's cookies.
+  if (['idlebi-gida.vercel.app', 'idelbigida.work'].includes(request.nextUrl.hostname) &&
+      /^\/(access|statement|invoice)\//.test(pathname)) {
+    const target = new URL(customerOrigin);
+    target.pathname = pathname;
+    target.search = request.nextUrl.search;
+    return NextResponse.redirect(target, 307);
+  }
 
   // 1. Static Next.js assets, public images, and favicons - allow directly
   if (

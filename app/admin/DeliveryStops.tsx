@@ -101,6 +101,14 @@ export function DeliveryStops({ stops, route }: {
   stops: { id: string; customer_name: string }[];
   route: ReturnType<typeof useDeliveryRoute>;
 }) {
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    try { setCollapsed(localStorage.getItem('delivery:collapsed') === '1'); } catch { /* optional preference */ }
+  }, []);
+  function toggle() {
+    try { localStorage.setItem('delivery:collapsed', collapsed ? '0' : '1'); } catch { /* memory only */ }
+    setCollapsed(!collapsed);
+  }
   const [drag, setDrag] = useState<{from: number; to: number} | null>(null);
   const busy = route.state === 'loading' || route.state === 'saving';
   const groups = groupStops(stops);
@@ -111,7 +119,12 @@ export function DeliveryStops({ stops, route }: {
     if (indexes !== next) void route.save(next.flatMap(i => groups[Number(i)].map(s => String(s.id))));
   }
   return <section className="rounded-2xl border border-teal-200 bg-teal-50 p-3 text-sm">
-    <h3 className="font-bold text-teal-950">ترتيب التوصيل اليوم</h3>
+    <h3><button type="button" onClick={toggle} aria-expanded={!collapsed} aria-controls="delivery-stops"
+      className="flex w-full items-center justify-between min-h-11 font-bold text-teal-950">
+      ترتيب التوصيل اليوم ({groups.length})
+      {collapsed ? <ChevronDown size={20}/> : <ChevronUp size={20}/>}
+    </button></h3>
+    <div id="delivery-stops" hidden={collapsed}>
     <p className="mb-2 text-xs text-teal-900">اسحب من المقبض أو استخدم السهمين. أول زبون بالأعلى، ويتبع التجميع والطباعة نفس الترتيب.</p>
     {groups.map(([stop], index) => <div key={stop.id} data-stop={index}
       className={'flex items-center gap-2 rounded-xl mb-1 p-1 border ' +
@@ -140,6 +153,7 @@ export function DeliveryStops({ stops, route }: {
       <button type="button" className="p-2 disabled:opacity-25" disabled={busy || index === groups.length-1}
         aria-label={'تأخير ' + stop.customer_name} onClick={() => move(index,index+1)}><ChevronDown size={20}/></button>
     </div>)}
+    </div>
     <div role="status" className="text-xs mt-2">
       {route.state === 'loading' && 'جارٍ تحميل الترتيب…'}
       {route.state === 'saving' && 'جارٍ الحفظ…'}
@@ -148,7 +162,7 @@ export function DeliveryStops({ stops, route }: {
       {route.state === 'conflict' && <span>تغيّر الترتيب على جهاز آخر. النسخة المحلية محفوظة. </span>}
       {(route.state === 'offline' || route.state === 'conflict') && <button type="button" className="underline mx-2"
         onClick={() => { if (confirm('استبدال الترتيب المحلي بنسخة الخادم؟')) void route.reload(); }}>تحميل نسخة الخادم</button>}
-      {!busy && <button type="button" className="underline font-bold" onClick={() => route.save(ids)}>حفظ الترتيب الحالي</button>}
+      {!busy && !collapsed && <button type="button" className="underline font-bold" onClick={() => route.save(ids)}>حفظ الترتيب الحالي</button>}
     </div>
   </section>;
 }

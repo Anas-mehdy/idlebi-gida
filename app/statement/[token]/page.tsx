@@ -2,7 +2,7 @@
 import { adminFetch } from '@/lib/auth/adminFetch';
 
 import React, { useState, useEffect, use } from 'react';
-import { supabase } from '@/lib/supabase';
+
 import { 
   Store, User, Calendar, Clock, CheckCircle2, AlertCircle, 
   Receipt, Printer, ChevronDown, ChevronUp, 
@@ -44,6 +44,7 @@ interface StatementData {
     show_prices: boolean;
     statement_token?: string;
   };
+  deliveredOnly?: boolean;
   summary: {
     total_invoices_amount: number;
     total_paid_amount: number;
@@ -60,6 +61,7 @@ export default function CustomerStatementPage({ params }: { params: Promise<{ to
   const [data, setData] = useState<StatementData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
 
   const [activePdfOrder, setActivePdfOrder] = useState<Order | null>(null);
@@ -69,9 +71,11 @@ export default function CustomerStatementPage({ params }: { params: Promise<{ to
   const fetchStatement = async () => {
     try {
       setLoading(true);
+      setData(null);
+      setPending(false);
       setError(null);
 
-      const res = await adminFetch(`/api/statement/${token}`);
+      const res = await adminFetch(`/api/statement/${encodeURIComponent(token)}`);
       const json = await res.json();
 
       if (res.ok && json.success) {
@@ -79,6 +83,7 @@ export default function CustomerStatementPage({ params }: { params: Promise<{ to
         return;
       }
 
+      setPending(json.pending === true);
       throw new Error(json.error || 'كشف الحساب غير متاح');
     } catch (err: any) {
       console.error('Error fetching statement:', err);
@@ -197,11 +202,12 @@ export default function CustomerStatementPage({ params }: { params: Promise<{ to
         </div>
         <h2 className="text-lg font-black text-slate-800">تعذر عرض كشف الحساب</h2>
         <p className="text-xs text-slate-600 max-w-sm mt-1">{error || 'الرابط غير صالح أو انتهت صلاحيته'}</p>
+        <button className="mt-4 text-sm font-bold text-teal-800 underline" onClick={fetchStatement}>إعادة المحاولة</button>
         <Link
-          href="/"
+          href={pending ? '/access/status?reason=pending' : '/'}
           className="mt-6 inline-flex items-center gap-1.5 bg-[#128C7E] text-white px-5 py-2.5 rounded-2xl text-xs font-bold shadow-md hover:bg-[#128C7E]/90 transition-all"
         >
-          <span>الذهاب للمتجر الرئيسي</span>
+          <span>{pending ? 'متابعة طلب الاعتماد' : 'الذهاب للمتجر الرئيسي'}</span>
           <ArrowRight className="w-4 h-4" />
         </Link>
       </div>
@@ -236,6 +242,9 @@ export default function CustomerStatementPage({ params }: { params: Promise<{ to
       </header>
 
       <main className="max-w-3xl mx-auto px-4 pt-6 space-y-6">
+        {data.deliveredOnly && <p className="rounded-xl bg-teal-50 p-3 text-xs text-teal-900">
+          يعرض هذا الكشف الفواتير المسلّمة والدفعات المسجّلة. تظهر فواتير الطلبات المعلّقة والمؤجلة بعد التسليم.
+        </p>}
         <div className="bg-white border border-slate-250 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
             <div className="flex items-center gap-3">

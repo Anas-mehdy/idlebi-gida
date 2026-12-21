@@ -1,3 +1,4 @@
+import { customerLink } from '@/lib/customerLinks';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { checkAdminAuth } from '@/lib/auth/adminAuth';
@@ -127,9 +128,6 @@ export async function GET(request: NextRequest) {
       }
     });
 
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || '';
-    const proto = request.headers.get('x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https');
-    const origin = host ? `${proto}://${host}` : (request.headers.get('origin') || '');
 
     let grandTotalInvoices = 0;
     let grandTotalPaid = 0;
@@ -176,7 +174,7 @@ export async function GET(request: NextRequest) {
       grandTotalDebt += Math.max(0, custRemainingDebt);
 
       const token = cust.statement_token || cust.id;
-      const statementUrl = `${origin}/statement/${token}`;
+      const statementUrl = customerLink('statement', token);
 
       return {
         id: cust.id,

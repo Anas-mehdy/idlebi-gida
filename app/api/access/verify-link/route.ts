@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
     const tokenHash = hashToken(token);
     const approvedCookie = request.cookies.get('customer_device_session')?.value;
     const backupToken = body.backupToken || request.headers.get('x-customer-device-token');
-    const tokenToCheck = approvedCookie || backupToken;
+    const previous = request.cookies.get('previous_customer_session')?.value;
 
     const pendingCookie = request.cookies.get('customer_pending_session')?.value;
     const backupPendingToken = body.backupPendingToken || request.headers.get('x-customer-pending-token');
@@ -79,10 +79,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Keep one previous login across account switches, scoped to link verification.
+    // Never authorize it without a live session lookup bound to this link's owner.
+    function rememberPrevious(res: NextResponse, value: string) {
+      res.cookies.set('previous_customer_session', value, {
+        httpOnly: true, secure: process.env.NODE_ENV === 'production',
+        path: '/api/access/verify-link', sameSite: 'strict', maxAge: DURATION_180_DAYS_SEC
+      });
+    }
+
     // Check if this browser ALREADY has an active approved customer_device_session
-    if (tokenToCheck) {
+    for (const tokenToCheck of new Set([approvedCookie, previous, backupToken])) {
+      if (!tokenToCheck || typeof tokenToCheck !== 'string') continue;
       const sessionHash = hashToken(tokenToCheck);
-      const { data: sessionData } = await supabaseAdmin
+      const { data: sessionData, error: sessionError } = await supabaseAdmin
         .from('customer_sessions')
         .select(`
           id,
@@ -96,6 +106,7 @@ export async function POST(request: NextRequest) {
         .eq('customer_id', linkData.customer_id)
         .maybeSingle();
 
+      if (sessionError) throw sessionError;
       if (sessionData && !sessionData.revoked_at) {
         const customer = sessionData.customers as any;
         const device = sessionData.customer_devices as any;
@@ -134,6 +145,9 @@ export async function POST(request: NextRequest) {
             maxAge: DURATION_180_DAYS_SEC
           });
 
+          if (approvedCookie && approvedCookie !== tokenToCheck) {
+            rememberPrevious(res, approvedCookie);
+          }
           // Clear any leftover pending cookie
           res.cookies.set('customer_pending_session', '', {
             httpOnly: true,
@@ -191,6 +205,7 @@ export async function POST(request: NextRequest) {
     // A customer switch must not cause status polling to restore the previous account.
     const pendingResponse = (payload: Record<string, unknown>) => {
       const result = NextResponse.json(payload);
+      if (approvedCookie) rememberPrevious(result, approvedCookie);
       result.cookies.delete('customer_device_session');
       return result;
     };
@@ -198,12 +213,13 @@ export async function POST(request: NextRequest) {
     // 3. Check if visitor has an existing pending or previously recognized device record
     if (typeof pendingToCheck === 'string' && pendingToCheck.startsWith(linkData.id + '.')) {
       const pendingHash = hashToken(pendingToCheck);
-      const { data: existingDevice } = await supabaseAdmin
+      const { data: existingDevice, error: pendingError } = await supabaseAdmin
         .from('customer_devices')
         .select('id, status, customer_id')
         .eq('device_token_hash', pendingHash)
         .maybeSingle();
 
+      if (pendingError) throw pendingError;
       if (existingDevice && existingDevice.customer_id === customer.id) {
         if (existingDevice.status === 'approved') {
           return await issueApprovedSession(existingDevice.id);
@@ -216,7 +232,7 @@ export async function POST(request: NextRequest) {
             alreadyApproved: false,
             redirectTo: '/access/status?reason=pending'
           });
-        } else if (existingDevice.status === 'blocked' || existingDevice.status === 'rejected') {
+        } else if (existingDevice.status === 'blocked' || existingDevice.status === 'rejected' || existingDevice.status === 'revoked') {
           return NextResponse.json({
             success: false,
             status: existingDevice.status,
@@ -226,6 +242,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // A preview, reload or failed cookie check must not create a device.
+    const registration = request.cookies.get('registration_intent')?.value;
+    if (body.requestApproval !== true) {
+      const prompt = NextResponse.json({ success: true, status: 'confirmation_required' });
+      if (!registration) prompt.cookies.set('registration_intent', generateRandomToken(32), {
+        path: '/api/access/verify-link', maxAge: 900, httpOnly: true,
+        secure: process.env.NODE_ENV === 'production', sameSite: 'strict'
+      });
+      return prompt;
+    }
+    if (!registration) {
+      return NextResponse.json({ success: false, error: 'فعّل ملفات الارتباط وافتح الرابط مجدداً في متصفحك الرئيسي.' }, { status: 400 });
+    }
+
     // Update last_used_at on the access link
     await supabaseAdmin
       .from('customer_access_links')
@@ -233,17 +263,19 @@ export async function POST(request: NextRequest) {
       .eq('id', linkData.id);
 
     // 6. Check max_devices limit
-    const { count: approvedCount } = await supabaseAdmin
+    const { count: approvedCount, error: countError } = await supabaseAdmin
       .from('customer_devices')
       .select('id', { count: 'exact', head: true })
       .eq('customer_id', customer.id)
       .eq('status', 'approved');
 
+    if (countError) throw countError;
     const maxDevices = customer.max_devices || 2;
     const isOverLimit = (approvedCount || 0) >= maxDevices;
 
     // 7. Register new device in customer_devices
-    const deviceToken = linkData.id + '.' + generateRandomToken(32);
+    // Same browser + same link + same intent uses the unique device_token_hash constraint.
+    const deviceToken = linkData.id + '.' + registration;
     const deviceTokenHash = hashToken(deviceToken);
 
     const { data: newDeviceData, error: deviceError } = await supabaseAdmin
@@ -263,7 +295,12 @@ export async function POST(request: NextRequest) {
       .select('id, status')
       .single();
 
-    if (deviceError) {
+    if (deviceError?.code === '23505') {
+      const { data: duplicate } = await supabaseAdmin.from('customer_devices')
+        .select('id').eq('customer_id', customer.id).eq('device_token_hash', deviceTokenHash)
+        .eq('status', 'pending').maybeSingle();
+      if (!duplicate) return NextResponse.json({ success: false, error: 'حدّث الصفحة للتحقق من حالة الطلب.' }, { status: 409 });
+    } else if (deviceError) {
       console.error('Error inserting new device in verify-link:', deviceError);
       return NextResponse.json({ success: false, error: 'تعذر تسجيل الجهاز الجديد' }, { status: 500 });
     }
@@ -273,7 +310,7 @@ export async function POST(request: NextRequest) {
       status: 'pending',
 
       customerName: customer.name,
-      deviceId: newDeviceData.id,
+      deviceId: newDeviceData?.id,
       isOverLimit,
       approvedCount: approvedCount || 0,
       maxDevices,
@@ -282,6 +319,7 @@ export async function POST(request: NextRequest) {
         : '/access/status?reason=pending'
     });
 
+    response.cookies.set('registration_intent', '', { path: '/api/access/verify-link', maxAge: 0 });
     response.cookies.set('customer_pending_session', deviceToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
